@@ -4,7 +4,7 @@
 
 ## 一句话结论
 
-Glass Home 是一个**纯本地**新标签页：只申请 `favicon`、`storage`、`alarms` 与 `notifications` 四项权限，不联网，不收集数据，不包含远程可执行代码。所有设置、布局、快捷方式、自定义图片和组件数据只保存在你所用浏览器的本地 IndexedDB 中。
+Glass Home 是一个**纯本地**新标签页：只申请 `favicon`、`storage`、`alarms` 与 `notifications` 四项权限，不联网，不收集数据，不包含远程可执行代码。所有设置、布局、快捷方式、自定义图片和组件数据只保存在你所用浏览器的本地 IndexedDB 中。为加快新标签页首屏，设置、布局与快捷方式元数据还会在浏览器本地 `localStorage` 中保留一份同步快照；快照不含图片、壁纸和小组件内容。
 
 ## 申请的权限：`favicon`、`storage`、`alarms`、`notifications`
 

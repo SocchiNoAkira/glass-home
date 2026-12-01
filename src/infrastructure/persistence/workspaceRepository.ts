@@ -1,4 +1,3 @@
-import { z } from 'zod';
 import { openDatabase, requestResult, transactionComplete, workspaceStore } from './database';
 import { createBlankWorkspace, createDefaultWorkspace } from '@/src/domain/workspace/defaults';
 import { hasSeededShortcuts, markShortcutsSeeded } from './seedState';
@@ -65,7 +64,7 @@ export class WorkspaceRepository {
     } catch (error) {
       return {
         status: 'recovery-required',
-        message: `本地数据需要恢复：${error instanceof z.ZodError ? z.prettifyError(error) : error instanceof Error ? error.message : '未知数据错误'} 可下载原始诊断数据、导入备份或明确清除后重建。`,
+        message: `本地数据需要恢复：${error instanceof Error ? error.message : '未知数据错误'} 可下载原始诊断数据、导入备份或明确清除后重建。`,
       };
     }
   }

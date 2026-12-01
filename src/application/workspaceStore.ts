@@ -3,6 +3,7 @@ import { WorkspaceRepository, type LoadWorkspaceResult } from '@/src/infrastruct
 import { AssetRepository } from '@/src/infrastructure/persistence/assetRepository';
 import { WidgetStorage } from '@/src/infrastructure/persistence/widgetStorage';
 import { clearReminderSchedule } from '@/src/infrastructure/reminders/scheduler';
+import { clearCachedWorkspace, readCachedWorkspace, writeCachedWorkspace } from '@/src/infrastructure/persistence/workspaceCache';
 import { REMINDER_WIDGET_ID, type Workspace, type WorkspaceAsset, type WorkspaceBackupWidgetRecord } from '@/src/domain/workspace/model';
 import type { GridColumns } from '@/src/domain/grid/model';
 import { DEFAULT_SOLVE_BUDGET, solveLayout, type LayoutCommand, type LayoutPreference } from '@/src/domain/grid/solver';
@@ -27,9 +28,9 @@ export function useWorkspace() {
   // Widget storage connects lazily; `storageReady` flips once the connection is
   // open so a widget never mounts against a half-initialised connection.
   const [storageReady, setStorageReady] = useState(false);
-  const [workspace, setWorkspace] = useState<Workspace>();
+  const [workspace, setWorkspace] = useState<Workspace | undefined>(() => readCachedWorkspace());
   const [loadError, setLoadError] = useState<string>();
-  const [saveState, setSaveState] = useState<SaveState>('loading');
+  const [saveState, setSaveState] = useState<SaveState>(() => workspace ? 'saved' : 'loading');
   const [saveError, setSaveError] = useState<string>();
   const [notice, setNotice] = useState<string>();
   const [wallpaperUrl, setWallpaperUrl] = useState<string>();
@@ -61,11 +62,14 @@ export function useWorkspace() {
     void repositoryRef.current?.load().then(async (result: LoadWorkspaceResult) => {
       if (!mountedRef.current) return;
       if (result.status === 'recovery-required') {
+        clearCachedWorkspace();
+        updateWorkspace(undefined);
         setLoadError(result.message);
         setSaveState('error');
         return;
       }
       updateWorkspace(result.workspace);
+      writeCachedWorkspace(result.workspace);
       setSaveState('saved');
       // A v1 workspace upgraded on load is a real change the user should see.
       if (result.migrated) setNotice('本地数据已升级：新增内置待办组件。');
@@ -76,6 +80,8 @@ export function useWorkspace() {
       }
     }).catch((error: unknown) => {
       if (!mountedRef.current) return;
+      clearCachedWorkspace();
+      updateWorkspace(undefined);
       setLoadError(error instanceof Error ? error.message : '无法读取本地工作区。');
       setSaveState('error');
     });
@@ -166,6 +172,7 @@ export function useWorkspace() {
     const operation = ++operationRef.current;
     try {
       await repositoryRef.current?.commit(candidate);
+      writeCachedWorkspace(candidate);
       if (!mountedRef.current) return;
       if (resetHistory) {
         historyRef.current.clear();
@@ -181,6 +188,7 @@ export function useWorkspace() {
     } catch (error) {
       if (!mountedRef.current || operation !== operationRef.current) return;
       updateWorkspace(previous);
+      if (previous) writeCachedWorkspace(previous); else clearCachedWorkspace();
       updatePreview(undefined);
       previewCoordinatorRef.current.cancel();
       setSaveState('error');
@@ -214,6 +222,7 @@ export function useWorkspace() {
         await repositoryRef.current?.replace(candidate, assets, widgetData);
         if (!mountedRef.current || operation !== operationRef.current) return;
         updateWorkspace(candidate);
+        writeCachedWorkspace(candidate);
         historyRef.current.clear();
         setHistoryVersion((version) => version + 1);
         // The imported records replaced every widget row, so mounted widgets
@@ -274,6 +283,7 @@ export function useWorkspace() {
     await enqueueCommitRef.current(async () => {
       await repositoryRef.current?.clear();
     });
+    clearCachedWorkspace();
     await clearReminderSchedule();
     if (mountedRef.current) setWidgetDataVersion((version) => version + 1);
   }, []);

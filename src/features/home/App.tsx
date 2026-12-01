@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { Check, LayoutGrid, Plus, Redo2, Settings2, Sparkles, Undo2, Wand2 } from 'lucide-react';
 import { useWorkspace } from '@/src/application/workspaceStore';
 import { useAdaptiveInk } from '@/src/features/theme/adaptiveInk';
 import { HomeGrid } from '@/src/features/grid/HomeGrid';
 import { ShortcutEditor, type ShortcutDraft } from '@/src/features/shortcuts/ShortcutEditor';
-import { SettingsPanel, type SettingsTab } from '@/src/features/settings/SettingsPanel';
+import type { SettingsTab } from '@/src/features/settings/SettingsPanel';
 import { ConfirmDialog } from '@/src/components/ConfirmDialog';
 import { RecoveryActions } from '@/src/features/settings/RecoveryActions';
 import { addShortcut, addWidget, removeShortcut, removeWidget, updateSettings, updateShortcut } from '@/src/domain/workspace/commands';
@@ -14,6 +14,11 @@ import { validateWorkspace } from '@/src/domain/workspace/schema';
 import type { Shortcut, WidgetInstance, Workspace, WorkspaceAsset, WorkspaceSettings } from '@/src/domain/workspace/model';
 import { widgetCatalogEntry, type BuiltinWidgetId } from '@/src/domain/widget/catalog';
 import { WidgetGallery } from '@/src/features/widget/WidgetGallery';
+
+// Settings is only needed after the user opens the gear. Keeping it out of the
+// new-tab entry chunk removes the settings form, diagnostics and sandbox demo
+// from the startup parse work.
+const SettingsPanel = lazy(() => import('@/src/features/settings/SettingsPanel').then((module) => ({ default: module.SettingsPanel })));
 
 export function App() {
   const store = useWorkspace();
@@ -358,18 +363,20 @@ export function App() {
     {editMode && <div className="sr-only" role="status">已进入编辑模式。可以编辑快捷方式，或在布局内核验收面板选择目标格、预览并保存布局。</div>}
     {(store.saveError || store.notice) && <div className={`toast ${store.saveError ? 'toast--error' : ''}`} role={store.saveError ? 'alert' : 'status'}><span>{store.saveError ?? store.notice}</span>{store.saveError && <button onClick={store.clearError} aria-label="关闭错误提示">×</button>}</div>}
     {editingShortcut !== undefined && <ShortcutEditor shortcut={editingShortcut ?? undefined} defaultTarget={workspace.settings.openTarget} onSave={saveShortcut} onClose={() => setEditingShortcut(undefined)} />}
-    {settingsTab && <SettingsPanel settings={workspace.settings} initialTab={settingsTab} wallpaperUrl={store.wallpaperUrl} busy={busy}
-      widgetData={workspace.widgets.map((widget) => ({ instanceId: widget.instanceId, namespace: widget.storageNamespace, bytes: widgetSizes[widget.storageNamespace] ?? 0 }))}
-      onSave={saveSettings} onClose={() => setSettingsTab(undefined)}
-      onExport={async () => {
-        // Widget storage must be open, otherwise the backup would silently
-        // claim "no widget data" and lose the user's list on restore.
-        if (!store.widgetStorage) throw new Error('组件存储尚未就绪，请稍后重试导出。');
-        downloadBackup(await exportBackup(workspace, store.assets, store.widgetStorage));
-      }}
-      onImport={importWorkspace} onReset={() => setResetConfirm(true)}
-      onRequestWidgetData={() => void refreshWidgetSizes()}
-      onClearWidgetData={clearWidgetData} onClearAllData={clearAllData} />}
+    {settingsTab && <Suspense fallback={null}>
+      <SettingsPanel settings={workspace.settings} initialTab={settingsTab} wallpaperUrl={store.wallpaperUrl} busy={busy}
+        widgetData={workspace.widgets.map((widget) => ({ instanceId: widget.instanceId, namespace: widget.storageNamespace, bytes: widgetSizes[widget.storageNamespace] ?? 0 }))}
+        onSave={saveSettings} onClose={() => setSettingsTab(undefined)}
+        onExport={async () => {
+          // Widget storage must be open, otherwise the backup would silently
+          // claim "no widget data" and lose the user's list on restore.
+          if (!store.widgetStorage) throw new Error('组件存储尚未就绪，请稍后重试导出。');
+          downloadBackup(await exportBackup(workspace, store.assets, store.widgetStorage));
+        }}
+        onImport={importWorkspace} onReset={() => setResetConfirm(true)}
+        onRequestWidgetData={() => void refreshWidgetSizes()}
+        onClearWidgetData={clearWidgetData} onClearAllData={clearAllData} />
+    </Suspense>}
     {removingShortcut && <ConfirmDialog title={`删除「${removingShortcut.title}」？`} description="将从所有断点移除此快捷方式。不会删除任何浏览记录或网站数据。" confirmLabel="删除快捷方式" dangerous onClose={() => setRemovingShortcut(undefined)} onConfirm={() => { runCommand(() => removeShortcut(workspace, removingShortcut.id), '快捷方式已删除。'); setRemovingShortcut(undefined); }} />}
     {widgetGallery && <WidgetGallery
       present={workspace.widgets.map((widget) => widget.widgetId)}

@@ -4,6 +4,20 @@ export default defineConfig({
   modules: ['@wxt-dev/module-react'],
   srcDir: '.',
   entrypointsDir: 'entrypoints',
+  // The UI uses the React API surface, but Preact implements that surface in a
+  // fraction of the runtime size. New-tab startup parses this code on every
+  // open, so the smaller runtime matters more than framework brand identity.
+  vite: () => ({
+    resolve: {
+      alias: {
+        'react-dom/client': 'preact/compat/client',
+        'react-dom': 'preact/compat',
+        'react/jsx-dev-runtime': 'preact/compat/jsx-dev-runtime',
+        'react/jsx-runtime': 'preact/compat/jsx-runtime',
+        react: 'preact/compat',
+      },
+    },
+  }),
   manifest: {
     name: 'Glass Home',
     description: '本地优先的 Liquid Glass 风格主屏幕，时间、搜索、日历与快捷图标共享统一网格。',
