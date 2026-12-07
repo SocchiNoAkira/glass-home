@@ -1,5 +1,9 @@
 import { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
+// The dialog surface and everything rendered inside it lives in its own
+// stylesheet. `Modal` is only reachable through lazily loaded chunks, so this
+// keeps the whole panel layer out of the new tab's first paint.
+import '@/src/styles/panels.css';
 
 export function Modal({ title, eyebrow, children, onClose, className = '' }: {
   readonly title: string;

@@ -36,10 +36,10 @@
         content: ''; position: absolute; inset: 0;
         background: radial-gradient(ellipse at 50% 10%, transparent 20%, #221d351f 100%);
       }
-      .boot__orb { position: absolute; border-radius: 50%; filter: blur(80px); }
-      .boot__orb--peach { width: 67vw; height: 59vw; right: -14vw; top: -32vw; background: #ffbd96; opacity: .86; }
-      .boot__orb--blue { width: 52vw; height: 55vw; left: -20vw; bottom: -20vw; background: #56678f; opacity: .7; }
-      .boot__orb--lilac { width: 53vw; height: 49vw; left: 24vw; top: 20vh; background: #a18bb2; opacity: .55; filter: blur(110px); }
+      .boot__orb { position: absolute; border-radius: 50%; background: radial-gradient(closest-side, var(--orb-color) 0%, var(--orb-color) 70%, transparent 100%); }
+      .boot__orb--peach { --orb-color: #ffbd96; width: 67vw; height: 59vw; right: -14vw; top: -32vw; opacity: .86; }
+      .boot__orb--blue { --orb-color: #56678f; width: 52vw; height: 55vw; left: -20vw; bottom: -20vw; opacity: .7; }
+      .boot__orb--lilac { --orb-color: #a18bb2; width: 53vw; height: 49vw; left: 24vw; top: 20vh; opacity: .55; background: radial-gradient(closest-side, var(--orb-color) 0%, var(--orb-color) 62%, transparent 100%); }
       .boot__horizon {
         position: absolute; height: 55vh; width: 150vw; left: -30vw; top: 49%;
         border-radius: 50% 50% 0 0; transform: rotate(-14deg);
@@ -48,9 +48,9 @@
       }
       .boot__overlay { position: absolute; inset: 0; background: #211c33; opacity: var(--boot-overlay, 0); }
 
-      html[data-boot-gradient='dusk'] .boot__orb--peach { background: #e3a3b3; opacity: .7; }
-      html[data-boot-gradient='sage'] .boot__orb--peach { background: #e2dbb5; }
-      html[data-boot-gradient='sage'] .boot__orb--blue { background: #375f65; }
+      html[data-boot-gradient='dusk'] .boot__orb--peach { --orb-color: #e3a3b3; opacity: .7; }
+      html[data-boot-gradient='sage'] .boot__orb--peach { --orb-color: #e2dbb5; }
+      html[data-boot-gradient='sage'] .boot__orb--blue { --orb-color: #375f65; }
 
       html[data-boot-theme='light'] .boot { filter: brightness(1.15) saturate(.88); }
       html[data-boot-theme='light'] .boot__horizon { opacity: .3; }

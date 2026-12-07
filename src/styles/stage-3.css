@@ -44,26 +44,8 @@
 .widget-error__retry:hover { background: #ffffff20; }
 .widget-error__retry:focus-visible { outline: 2px solid #ffffffb3; outline-offset: 1px; }
 
-/* Sandbox demo panel: proves the message channel inside the real extension. */
-.sandbox-demo { margin-top: 18px; padding-top: 16px; border-top: 1px solid #ffffff1a; }
-.sandbox-demo h3 { margin: 0 0 6px; font-size: 13px; font-weight: 550; }
-.sandbox-demo__status {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 10px 0;
-  font-size: 11px;
-  color: var(--text-soft);
-}
-.sandbox-demo__status[data-sandbox-state="connected"] { color: #a8d8b9; }
-.sandbox-demo__status[data-sandbox-state="failed"] { color: #f0b8c0; }
-.sandbox-demo__frame {
-  width: 100%;
-  height: 210px;
-  border: 1px solid #ffffff26;
-  border-radius: 14px;
-  background: transparent;
-}
+/* Sandbox demo and widget gallery live in `panels.css`: both render inside the
+   lazily loaded settings dialog and widget gallery. */
 
 .todo-widget {
   display: flex;
@@ -259,23 +241,7 @@
 .reminder-widget__empty { margin: 4px 0; color: var(--text-soft); font-size: 11px; line-height: 1.6; }
 .reminder-widget__notice { margin: 0; color: #f0b8c0; font-size: 10px; line-height: 1.5; }
 
-/* ---------------------------------------------------------------------------
- * Widget gallery (add / remove widgets).
- * iOS puts these behind a "+" while editing: one list of widget types, with an
- * already-placed type shown as such instead of a second add button.
- * ------------------------------------------------------------------------- */
-.widget-gallery { width: min(560px, calc(100vw - 48px)); }
-.widget-gallery__list { display: flex; flex-direction: column; gap: 10px; margin-top: 16px; }
-.widget-card { display: flex; align-items: center; gap: 13px; padding: 12px 14px; border: 1px solid #ffffff1f; border-radius: 14px; background: #ffffff09; }
-.widget-card.is-added { opacity: .6; }
-.widget-card__icon { flex: 0 0 auto; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 11px; border: 1px solid #ffffff29; background: #ffffff14; color: var(--text); }
-.widget-card__text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.widget-card__text strong { font-size: 13px; font-weight: 550; }
-.widget-card__text small { font-size: 11px; line-height: 1.5; color: var(--text-muted); }
-.widget-card__state { font-size: 11px; color: var(--text-muted); white-space: nowrap; }
-
 @media (max-width: 719px) {
   .reminder-widget { padding: 10px 12px; gap: 6px; }
   .reminder-widget__summary { display: none; }
-  .widget-card__text small { display: none; }
 }
