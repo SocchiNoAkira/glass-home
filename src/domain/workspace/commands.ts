@@ -22,11 +22,8 @@ export function addShortcut(workspace: Workspace, shortcut: Shortcut): Workspace
     if (!isValidConstrainedLayout(result.candidate, columns)) throw new Error('新图标布局未通过碰撞检查。');
     return result.candidate;
   };
-  const layouts: Workspace['layouts'] = {
-    10: placeShortcut(10),
-    8: placeShortcut(8),
-    5: placeShortcut(5),
-  };
+  const layouts: Record<GridColumns, readonly LayoutItem[]> = { 16: [], 12: [], 8: [], 5: [] };
+  for (const columns of GRID_BREAKPOINTS) layouts[columns] = placeShortcut(columns);
   return commitCandidate(workspace, { ...workspace, shortcuts: [...workspace.shortcuts, shortcut], layouts });
 }
 
@@ -39,14 +36,14 @@ export function updateShortcut(workspace: Workspace, shortcut: Shortcut): Worksp
 
 export function removeShortcut(workspace: Workspace, instanceId: string): Workspace {
   if (!workspace.shortcuts.some((item) => item.id === instanceId)) return workspace;
+  const layouts: Record<GridColumns, readonly LayoutItem[]> = { 16: [], 12: [], 8: [], 5: [] };
+  for (const columns of GRID_BREAKPOINTS) {
+    layouts[columns] = workspace.layouts[columns].filter((item) => item.instanceId !== instanceId);
+  }
   return commitCandidate(workspace, {
     ...workspace,
     shortcuts: workspace.shortcuts.filter((item) => item.id !== instanceId),
-    layouts: {
-      10: workspace.layouts[10].filter((item) => item.instanceId !== instanceId),
-      8: workspace.layouts[8].filter((item) => item.instanceId !== instanceId),
-      5: workspace.layouts[5].filter((item) => item.instanceId !== instanceId),
-    },
+    layouts,
   });
 }
 
@@ -109,13 +106,13 @@ export function addWidget(workspace: Workspace, widgetId: BuiltinWidgetId): Work
  */
 export function removeWidget(workspace: Workspace, instanceId: string): Workspace {
   if (!workspace.widgets.some((widget) => widget.instanceId === instanceId)) return workspace;
+  const layouts: Record<GridColumns, readonly LayoutItem[]> = { 16: [], 12: [], 8: [], 5: [] };
+  for (const columns of GRID_BREAKPOINTS) {
+    layouts[columns] = workspace.layouts[columns].filter((item) => item.instanceId !== instanceId);
+  }
   return commitCandidate(workspace, {
     ...workspace,
     widgets: workspace.widgets.filter((widget) => widget.instanceId !== instanceId),
-    layouts: {
-      10: workspace.layouts[10].filter((item) => item.instanceId !== instanceId),
-      8: workspace.layouts[8].filter((item) => item.instanceId !== instanceId),
-      5: workspace.layouts[5].filter((item) => item.instanceId !== instanceId),
-    },
+    layouts,
   });
 }

@@ -58,7 +58,7 @@ unzip -p glass-home-1.1.0-chrome.zip manifest.json | python3 -c "import json,sys
 
 | 仓库 | 内容 | 是否进入备份 |
 |---|---|---|
-| `workspaces` | 设置、三个断点（10/8/5 列）的布局、快捷方式元数据、组件实例声明 | 是 |
+| `workspaces` | 设置、四个断点（16/12/8/5 列）的布局、快捷方式元数据、组件实例声明 | 是 |
 | `assets` | 你选择的本地自定义壁纸（≤4MB），以 Blob 存储 | 是 |
 | `widget-data` | 每个组件实例自己的数据（如待办清单、提醒事项），按实例命名空间隔离 | 是 |
 

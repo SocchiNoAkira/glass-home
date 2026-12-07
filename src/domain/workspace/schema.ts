@@ -1,6 +1,7 @@
-import { GRID_BREAKPOINTS, isValidConstrainedLayout, type GridColumns } from '@/src/domain/grid/model';
+import { GRID_BREAKPOINTS, isValidConstrainedLayout, type GridColumns, type LayoutItem } from '@/src/domain/grid/model';
 import { validateShortcut } from '@/src/domain/shortcuts/shortcut';
 import { validateSearchTemplate } from '@/src/domain/search/search';
+import { normalizeWorkspace } from './migration';
 import {
   BUILTIN_WIDGET_IDS,
   WIDGET_NAMESPACE_QUOTA_BYTES,
@@ -94,7 +95,7 @@ function recordOfStrings(value: unknown, path: string): Record<string, unknown> 
   return value;
 }
 
-function parseLayoutItem(value: unknown, path: string): Workspace['layouts'][10][number] {
+function parseLayoutItem(value: unknown, path: string): LayoutItem {
   const raw = object(value,
     ['instanceId', 'kind', 'breakpoint', 'locked', 'order', 'x', 'y', 'w', 'h'],
     ['groupId'], path);
@@ -107,7 +108,7 @@ function parseLayoutItem(value: unknown, path: string): Workspace['layouts'][10]
     ...(raw.groupId === undefined ? {} : { groupId: string(raw.groupId, 0, 100, `${path}.groupId`) }),
     x: number(raw.x, 0, 1000, `${path}.x`),
     y: number(raw.y, 0, 10000, `${path}.y`),
-    w: number(raw.w, 1, 10, `${path}.w`),
+    w: number(raw.w, 1, 16, `${path}.w`),
     h: number(raw.h, 1, 8, `${path}.h`),
   };
 }
@@ -184,7 +185,7 @@ function parseWorkspace(value: unknown): Workspace {
     'settings', 'layouts', 'shortcuts', 'widgets', 'installedWidgets',
   ], [], 'workspace');
   if (raw.schemaVersion !== WORKSPACE_SCHEMA_VERSION) fail('workspace.schemaVersion 不匹配。');
-  const layoutsRaw = object(raw.layouts, ['10', '8', '5'], [], 'workspace.layouts');
+  const layoutsRaw = object(raw.layouts, ['16', '12', '8', '5'], [], 'workspace.layouts');
   const layouts = Object.fromEntries(GRID_BREAKPOINTS.map((columns) => [
     columns,
     array(layoutsRaw[columns], 300, `workspace.layouts.${columns}`).map(
@@ -299,7 +300,12 @@ export function validateWorkspace(value: unknown): Workspace {
 }
 
 export function validateBackup(value: unknown): WorkspaceBackup {
-  const candidate = parseBackup(value);
+  const normalised = isRecord(value) && 'workspace' in value
+    ? normalizeWorkspace(value.workspace, WORKSPACE_SCHEMA_VERSION)
+    : undefined;
+  const candidate = parseBackup(normalised?.ok && normalised.migrated
+    ? { ...(value as Record<string, unknown>), workspace: normalised.workspace }
+    : value);
   validateWorkspace(candidate.workspace);
   const referenced = new Set([
     candidate.workspace.settings.wallpaperAssetId,

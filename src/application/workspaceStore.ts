@@ -12,8 +12,13 @@ import { LayoutHistory, LayoutPreviewCoordinator } from './layoutHistory';
 
 export type SaveState = 'loading' | 'saved' | 'saving' | 'error';
 
-export function getGridColumns(width: number): GridColumns {
-  if (width >= 1080) return 10;
+export function getGridColumns(width: number, devicePixelRatio = 1): GridColumns {
+  const physicalWidth = width * devicePixelRatio;
+  // CSS pixels drive the usable cell size; physical width lets a high-DPI Mac
+  // with a 2160px-class panel reach 16 columns without shrinking 12 columns
+  // into unreadable cells on a half-width window.
+  if (width >= 2048 || (width >= 1440 && physicalWidth >= 2048)) return 16;
+  if (width >= 1080) return 12;
   if (width >= 720) return 8;
   return 5;
 }
@@ -34,7 +39,7 @@ export function useWorkspace() {
   const [saveError, setSaveError] = useState<string>();
   const [notice, setNotice] = useState<string>();
   const [wallpaperUrl, setWallpaperUrl] = useState<string>();
-  const [columns, setColumns] = useState<GridColumns>(() => getGridColumns(window.innerWidth));
+  const [columns, setColumns] = useState<GridColumns>(() => getGridColumns(window.innerWidth, window.devicePixelRatio));
   const mountedRef = useRef(true);
   const operationRef = useRef(0);
   const workspaceRef = useRef<Workspace | undefined>(undefined);
@@ -110,7 +115,7 @@ export function useWorkspace() {
   }, []);
 
   useEffect(() => {
-    const onResize = () => setColumns(getGridColumns(window.innerWidth));
+    const onResize = () => setColumns(getGridColumns(window.innerWidth, window.devicePixelRatio));
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);

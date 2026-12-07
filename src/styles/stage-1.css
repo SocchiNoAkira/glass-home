@@ -1,6 +1,21 @@
 /* Stage 1: a single source of truth for every object on the home grid. */
-.home-content { max-width: 1200px; padding-top: 28px; }
-.unified-grid { display: grid; grid-template-columns: repeat(var(--grid-columns), minmax(0, 1fr)); grid-auto-rows: 92px; gap: 18px 14px; align-items: stretch; }
+.home-content {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  max-width: 1920px;
+  padding-top: 28px;
+  padding-bottom: 24px;
+}
+.unified-grid {
+  display: grid;
+  flex: 1 1 auto;
+  align-content: start;
+  grid-template-columns: repeat(var(--grid-columns), minmax(0, 1fr));
+  grid-auto-rows: 92px;
+  gap: 18px 14px;
+  align-items: stretch;
+}
 .grid-item { min-width: 0; min-height: 0; position: relative; }
 .grid-item--shortcut { display: flex; align-items: center; justify-content: center; }
 .grid-item--builtin-clock, .grid-item--builtin-search { display: flex; align-items: center; justify-content: center; }
@@ -78,7 +93,6 @@
 .empty-state { text-align: center; padding: 32px; border-radius: 20px; margin-top: 20px; }
 .empty-state h2 { font-size: 20px; font-weight: 450; }
 .empty-state p { font-size: 13px; color: var(--text-soft); }
-.topbar__monogram { display: grid; place-items: center; height: 34px; width: 34px; border-radius: 11px; border: 1px solid color-mix(in srgb, currentColor 20%, transparent); color: var(--text-soft); background: color-mix(in srgb, currentColor 7%, transparent); font-size: 17px; font-weight: 500; }
 .local-status--saving .status-dot { background: #efd2a5; }
 .local-status--error { color: #ffd0c3; }
 .local-status--error .status-dot { background: #ffd0c3; }
@@ -92,7 +106,6 @@
 .wallpaper-sage .wallpaper__orb--blue { background: #375f65; }
 .app--loading { display: grid; place-items: center; }
 .loading-screen { text-align: center; }
-.loading-screen .brand__mark { margin-bottom: 24px; }
 .loading-screen p { font-size: 14px; color: var(--text-soft); }
 .recovery-card { max-width: 500px; padding: 28px; border-radius: 22px; }
 .recovery-card h1 { font-size: 22px; font-weight: 500; }

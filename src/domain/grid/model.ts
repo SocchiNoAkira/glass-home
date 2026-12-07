@@ -1,4 +1,4 @@
-export const GRID_BREAKPOINTS = [10, 8, 5] as const;
+export const GRID_BREAKPOINTS = [16, 12, 8, 5] as const;
 export type GridColumns = (typeof GRID_BREAKPOINTS)[number];
 
 export interface Point { readonly x: number; readonly y: number; }
@@ -67,7 +67,7 @@ export const BUILTIN_SIZE_CONSTRAINTS: Readonly<Record<string, SizeConstraint>> 
   // Older presets stay legal so saved layouts and backups remain importable;
   // the catalog defines the footprint used for fresh and re-added widgets.
   'builtin.clock': { presets: [[3, 2], [4, 2], [5, 2], [6, 2]], minW: 3, minH: 2, maxW: 6, maxH: 2 },
-  'builtin.search': { presets: [[5, 1], [6, 1]], minW: 5, minH: 1, maxW: 6, maxH: 1 },
+  'builtin.search': { presets: [[5, 1], [6, 1], [8, 1]], minW: 5, minH: 1, maxW: 8, maxH: 1 },
   'builtin.calendar': { presets: [[2, 2], [3, 2], [4, 2], [4, 4]], minW: 2, minH: 2, maxW: 4, maxH: 4 },
   'builtin.todo': { presets: [[2, 2], [3, 2], [4, 2], [4, 4]], minW: 2, minH: 2, maxW: 4, maxH: 4 },
   'builtin.reminder': { presets: [[2, 2], [3, 2], [4, 2], [4, 4]], minW: 2, minH: 2, maxW: 4, maxH: 4 },

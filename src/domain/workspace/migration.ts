@@ -7,18 +7,13 @@ import { widgetCatalogEntry } from '@/src/domain/widget/catalog';
 import { REMINDER_WIDGET_ID, TODO_WIDGET_ID, type WidgetInstance, type Workspace } from './model';
 
 /**
- * Workspace schema migration, v1 -> v2.
+ * Workspace schema migrations.
  *
- * v2 adds the built-in to-do widget. The v1 validator requires every id in
- * `BUILTIN_WIDGET_IDS` to be present in all three breakpoints, so shipping the
- * widget without a migration would send every existing user into the recovery
- * screen on next load.
- *
- * The migration is deliberately additive: it only appends the new widget
- * instance and one layout item per breakpoint. Existing shortcuts, widget
- * instances, settings, assets and revision history are carried through
- * untouched, so a user who never wants the to-do widget can still remove it
- * manually afterwards.
+ * v1 -> v2 adds the built-in to-do widget.
+ * v2 -> v3 replaces the 10-column desktop breakpoint with 12 columns.
+ * v3 -> v4 adds a 16-column breakpoint for 2K-class and high-DPI windows.
+ * Each migration maps and compacts the previous desktop layout instead of
+ * discarding the user's arrangement.
  */
 
 export const TODO_WIDGET_VERSION = '1.0.0';
@@ -27,13 +22,36 @@ export const REMINDER_WIDGET_VERSION = '1.0.0';
 /** Ids that existed before v2, in a stable order. */
 export const V1_WIDGET_IDS = ['builtin.clock', 'builtin.search', 'builtin.calendar'] as const;
 
+type V2Columns = 10 | 8 | 5;
+type V3Columns = 12 | 8 | 5;
+interface LegacyLayoutItem {
+  readonly instanceId: string;
+  readonly kind: 'shortcut' | 'widget';
+  readonly breakpoint: V2Columns | V3Columns;
+  readonly locked: boolean;
+  readonly order: number;
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly h: number;
+  readonly groupId?: string | undefined;
+}
+type LegacyWorkspace = Omit<Workspace, 'schemaVersion' | 'layouts'> & {
+  readonly schemaVersion: 1 | 2;
+  readonly layouts: Record<V2Columns, readonly LegacyLayoutItem[]>;
+};
+type V3Workspace = Omit<Workspace, 'schemaVersion' | 'layouts'> & {
+  readonly schemaVersion: 3;
+  readonly layouts: Record<V3Columns, readonly LegacyLayoutItem[]>;
+};
+
 export type MigrationResult =
   | { readonly status: 'migrated'; readonly workspace: Workspace; readonly detail: string }
   | { readonly status: 'unchanged'; readonly workspace: Workspace; readonly detail: string };
 
-function alreadyHasTodo(workspace: Workspace): boolean {
+function alreadyHasTodo(workspace: LegacyWorkspace): boolean {
   const declared = workspace.widgets.some((widget) => widget.widgetId === TODO_WIDGET_ID);
-  const layoutHasIt = GRID_BREAKPOINTS.every((columns) =>
+  const layoutHasIt = ([10, 8, 5] as const).every((columns) =>
     workspace.layouts[columns].some((item) => item.instanceId === TODO_WIDGET_ID));
   return declared && layoutHasIt;
 }
@@ -51,15 +69,15 @@ function todoInstance(): WidgetInstance {
 }
 
 /** Places the to-do widget in the first free cell, growing a row if needed. */
-function placeTodo(items: readonly LayoutItem[], columns: GridColumns, order: number): LayoutItem[] {
-  const size = widgetCatalogEntry(TODO_WIDGET_ID)?.footprint[columns] ?? { w: 3, h: 2 };
-  const spot = findFirstFit(items, size, columns);
+function placeTodo(items: readonly LegacyLayoutItem[], columns: V2Columns, order: number): LegacyLayoutItem[] {
+  const size = widgetCatalogEntry(TODO_WIDGET_ID)?.footprint[columns as unknown as GridColumns] ?? { w: 3, h: 2 };
+  const spot = findFirstFit(items as unknown as readonly LayoutItem[], size, columns as unknown as GridColumns);
   // `findFirstFit` scans one row past the current content, so a full page still
   // yields a slot on the new row rather than failing the migration.
   if (!spot) return [...items];
   return [...items, {
     instanceId: TODO_WIDGET_ID,
-    kind: 'widget',
+    kind: 'widget' as const,
     breakpoint: columns,
     locked: false,
     order,
@@ -68,17 +86,18 @@ function placeTodo(items: readonly LayoutItem[], columns: GridColumns, order: nu
 }
 
 export function migrateWorkspace(input: Workspace): MigrationResult {
-  if (alreadyHasTodo(input)) {
+  const legacy = input as unknown as LegacyWorkspace;
+  if (alreadyHasTodo(legacy)) {
     return { status: 'unchanged', workspace: input, detail: '工作区已包含待办组件，无需迁移。' };
   }
 
-  const layouts = { ...input.layouts } as Record<GridColumns, readonly LayoutItem[]>;
+  const layouts = { ...legacy.layouts } as Record<V2Columns, readonly LegacyLayoutItem[]>;
   const problems: string[] = [];
-  for (const columns of GRID_BREAKPOINTS) {
-    const next = placeTodo(input.layouts[columns], columns, input.layouts[columns].length);
+  for (const columns of [10, 8, 5] as const) {
+    const next = placeTodo(legacy.layouts[columns], columns, legacy.layouts[columns].length);
     // A placement that fails validation must not be written: leaving the
     // breakpoint untouched is safer than persisting an illegal layout.
-    if (!isValidConstrainedLayout(next, columns)) {
+    if (!isValidConstrainedLayout(next as unknown as readonly LayoutItem[], columns as unknown as GridColumns)) {
       problems.push(`${columns} 列`);
       continue;
     }
@@ -92,16 +111,84 @@ export function migrateWorkspace(input: Workspace): MigrationResult {
     };
   }
 
-  const next: Workspace = {
-    ...input,
+  const next = {
+    ...legacy,
     schemaVersion: 2,
-    revision: input.revision + 1,
+    revision: legacy.revision + 1,
     updatedAt: new Date().toISOString(),
     layouts,
-    widgets: [...input.widgets, todoInstance()],
-    installedWidgets: [...input.installedWidgets, { widgetId: TODO_WIDGET_ID, version: TODO_WIDGET_VERSION }],
-  };
+    widgets: [...legacy.widgets, todoInstance()],
+    installedWidgets: [...legacy.installedWidgets, { widgetId: TODO_WIDGET_ID, version: TODO_WIDGET_VERSION }],
+  } as unknown as Workspace;
   return { status: 'migrated', workspace: next, detail: '已加入内置待办组件。' };
+}
+
+/** Maps the retired 10-column desktop layout onto the new 12-column grid. */
+export function migrateV2ToGrid12(input: LegacyWorkspace | Workspace): Workspace {
+  const legacy = input as unknown as LegacyWorkspace;
+  const source = legacy.layouts[10] ?? [];
+  const mapped: LayoutItem[] = source.map((item) => ({ ...item, breakpoint: 12 }));
+  const compacted = solveLayout({
+    columns: 12,
+    items: mapped,
+    command: { type: 'compact' },
+    budget: DEFAULT_SOLVE_BUDGET,
+  });
+  const layout12 = compacted.status === 'ok' && isValidConstrainedLayout(compacted.candidate, 12)
+    ? compacted.candidate
+    : mapped;
+  if (!isValidConstrainedLayout(layout12, 12)) throw new Error('无法将 10 列布局迁移到 12 列。');
+  if (!isValidConstrainedLayout(legacy.layouts[8] as unknown as readonly LayoutItem[], 8) ||
+      !isValidConstrainedLayout(legacy.layouts[5] as unknown as readonly LayoutItem[], 5)) {
+    throw new Error('旧布局不合法，无法迁移到新断点。');
+  }
+
+  return {
+    ...legacy,
+    schemaVersion: 3,
+    revision: legacy.revision + 1,
+    updatedAt: new Date().toISOString(),
+    layouts: {
+      12: layout12,
+      8: legacy.layouts[8] as unknown as readonly LayoutItem[],
+      5: legacy.layouts[5] as unknown as readonly LayoutItem[],
+    },
+  } as unknown as Workspace;
+}
+
+/** Maps the 12-column desktop layout onto the new 16-column grid. */
+export function migrateV3ToGrid16(input: V3Workspace | Workspace): Workspace {
+  const legacy = input as unknown as V3Workspace;
+  const source = legacy.layouts[12] ?? [];
+  const mapped: LayoutItem[] = source.map((item) => ({ ...item, breakpoint: 16 }));
+  const compacted = solveLayout({
+    columns: 16,
+    items: mapped,
+    command: { type: 'compact' },
+    budget: DEFAULT_SOLVE_BUDGET,
+  });
+  const layout16 = compacted.status === 'ok' && isValidConstrainedLayout(compacted.candidate, 16)
+    ? compacted.candidate
+    : mapped;
+  if (!isValidConstrainedLayout(layout16, 16)) throw new Error('无法将 12 列布局迁移到 16 列。');
+  for (const columns of [12, 8, 5] as const) {
+    if (!isValidConstrainedLayout(legacy.layouts[columns] as unknown as readonly LayoutItem[], columns)) {
+      throw new Error('旧布局不合法，无法迁移到新断点。');
+    }
+  }
+
+  return {
+    ...legacy,
+    schemaVersion: 4,
+    revision: legacy.revision + 1,
+    updatedAt: new Date().toISOString(),
+    layouts: {
+      16: layout16,
+      12: legacy.layouts[12] as unknown as readonly LayoutItem[],
+      8: legacy.layouts[8] as unknown as readonly LayoutItem[],
+      5: legacy.layouts[5] as unknown as readonly LayoutItem[],
+    },
+  } as unknown as Workspace;
 }
 
 /** Built-ins whose preferred footprint changed after the initial release. */
@@ -245,15 +332,30 @@ export function normalizeBuiltinWidgets(workspace: Workspace): { readonly worksp
  * Normalises any stored workspace to the current schema version.
  *
  * Unknown future versions are rejected rather than guessed at: silently
- * downgrading a v3 workspace would drop data the user cannot see.
+ * downgrading a newer workspace would drop data the user cannot see.
  */
 export function normalizeWorkspace(stored: unknown, currentVersion: number): { readonly ok: true; readonly workspace: unknown; readonly migrated: boolean } | { readonly ok: false; readonly reason: string } {
   if (typeof stored !== 'object' || stored === null) return { ok: false, reason: '本地数据不是有效的对象。' };
-  const version = (stored as { schemaVersion?: unknown }).schemaVersion;
-  if (version === currentVersion) return { ok: true, workspace: stored, migrated: false };
-  if (version === 1 && currentVersion === 2) {
-    const result = migrateWorkspace(stored as Workspace);
-    return { ok: true, workspace: result.workspace, migrated: result.status === 'migrated' };
+  let workspace: unknown = stored;
+  let version = (stored as { schemaVersion?: unknown }).schemaVersion;
+  let migrated = false;
+
+  if (version === 1 && currentVersion >= 2) {
+    const result = migrateWorkspace(workspace as Workspace);
+    workspace = result.workspace;
+    migrated = migrated || result.status === 'migrated';
+    version = 2;
   }
+  if (version === 2 && currentVersion >= 3) {
+    workspace = migrateV2ToGrid12(workspace as LegacyWorkspace);
+    version = 3;
+    migrated = true;
+  }
+  if (version === 3 && currentVersion >= 4) {
+    workspace = migrateV3ToGrid16(workspace as V3Workspace);
+    version = 4;
+    migrated = true;
+  }
+  if (version === currentVersion) return { ok: true, workspace, migrated };
   return { ok: false, reason: `不支持的工作区版本：${String(version)}。` };
 }

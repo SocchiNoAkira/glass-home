@@ -9,7 +9,7 @@ import type { GridColumns, LayoutItem } from '@/src/domain/grid/model';
  */
 export const WIDGET_NAMESPACE_QUOTA_BYTES = 256 * 1024;
 
-export const WORKSPACE_SCHEMA_VERSION = 2;
+export const WORKSPACE_SCHEMA_VERSION = 4;
 export const DEFAULT_WORKSPACE_ID = 'glass-home-workspace';
 /** v2 adds the to-do widget, so stored v1 data must be migrated on load. */
 export const TODO_WIDGET_ID = 'builtin.todo';

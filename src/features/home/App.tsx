@@ -155,7 +155,6 @@ export function App() {
     return <div className="app app--loading theme-dark">
       <div className="wallpaper wallpaper--dawn" aria-hidden="true" />
       <main className="loading-screen" data-adaptive-ink="">
-        <span className="brand__mark"><span /><span /><span /></span>
         {store.loadError ? <div className="recovery-card glass-panel" role="alert" data-adaptive-ink="">
           <h1>主屏幕需要恢复</h1><p>{store.loadError}</p>
           <RecoveryActions onExport={exportRawWorkspace} onImport={importWorkspace} onReset={() => setResetConfirm(true)} />
@@ -301,15 +300,11 @@ export function App() {
     />
     <div className="page-shell">
       <header className="topbar">
-        <a className="brand" href="#main-content" aria-label="Glass Home 首页" data-adaptive-ink="" onClick={(event) => { event.preventDefault(); setEditMode(false); setSettingsTab(undefined); }}>
-          <span className="brand__mark"><span /><span /><span /></span><span>Glass Home</span>
-        </a>
         <div className="topbar__right" data-adaptive-ink="">
           <span className={`local-status local-status--${store.saveState}`} role="status" data-save-state={store.saveState}><span className="status-dot" />{store.saveState === 'saving' ? '正在保存到本地…' : store.saveState === 'error' ? '本地保存需要处理' : '一切就绪，只在本地'}</span>
           <button className="icon-button" aria-label="撤销布局" title="撤销布局" disabled={!store.canUndo || Boolean(store.preview)} onClick={() => void store.undoLayout().catch((error: unknown) => store.reportError(error instanceof Error ? error.message : '撤销失败。'))}><Undo2 size={17} /></button>
           <button className="icon-button" aria-label="重做布局" title="重做布局" disabled={!store.canRedo || Boolean(store.preview)} onClick={() => void store.redoLayout().catch((error: unknown) => store.reportError(error instanceof Error ? error.message : '重做失败。'))}><Redo2 size={17} /></button>
           <button className="icon-button" aria-label="打开设置" title="设置" onClick={() => openSettings('appearance')}><Settings2 size={18} /></button>
-          <span className="topbar__divider" /><span className="topbar__monogram" aria-hidden="true">G</span>
         </div>
       </header>
       <main id="main-content" className="main-layout">
