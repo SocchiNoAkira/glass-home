@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useState } from 'react';
 import type { GridColumns, LayoutItem } from '@/src/domain/grid/model';
 import { readingOrder } from '@/src/domain/grid/model';
 import type { Shortcut, Workspace } from '@/src/domain/workspace/model';
@@ -82,8 +82,13 @@ export function HomeGrid({ workspace, columns, editMode, environment, widgetStor
   /** Opens the removal confirmation in `App`; the grid never writes by itself. */
   readonly onRemoveWidget: (instanceId: string) => void;
 }) {
-  const shortcuts = new Map(workspace.shortcuts.map((shortcut) => [shortcut.id, shortcut]));
-  const items = readingOrder(workspace.layouts[columns]);
+  // Both are derived from the workspace on every render otherwise, and the grid
+  // re-renders several times while storage, wallpaper and icons settle.
+  const shortcuts = useMemo(
+    () => new Map(workspace.shortcuts.map((shortcut) => [shortcut.id, shortcut])),
+    [workspace.shortcuts],
+  );
+  const items = useMemo(() => readingOrder(workspace.layouts[columns]), [workspace.layouts, columns]);
 
   const drag = useGridDrag({
     columns,
@@ -109,12 +114,15 @@ export function HomeGrid({ workspace, columns, editMode, environment, widgetStor
    * `measureGridMetrics` the hit tester uses feeds the texture, which is what
    * keeps "the square you see" and "the cell you can drop into" identical.
    *
-   * Measured unconditionally, not only in edit mode: a drag in normal mode makes
-   * the texture appear mid-interaction, and measuring on drag start would paint
-   * one frame with stale geometry.
+   * Measured in edit mode only. In normal mode the texture is shown just while
+   * a drag is in flight, and `useGridDrag` already measures the grid once at
+   * that moment — the identical measurement, taken when it is actually needed.
+   * Measuring unconditionally used to force a synchronous layout before the
+   * very first paint, for a texture that was not going to be drawn.
    */
   const [metrics, setMetrics] = useState<GridMetrics>();
   useLayoutEffect(() => {
+    if (!editMode) return;
     const grid = drag.gridRef.current;
     if (!grid) return;
     const measure = () => {
@@ -128,14 +136,52 @@ export function HomeGrid({ workspace, columns, editMode, environment, widgetStor
     return () => window.removeEventListener('resize', measure);
   }, [columns, editMode, drag.gridRef]);
 
+  /**
+   * Per-widget environment, built once per layout rather than per render, so a
+   * memoised widget host is not invalidated by an object literal that never
+   * changes value.
+   */
+  const widgetEnvironments = useMemo(() => {
+    const byInstance = new Map<string, WidgetEnvironment>();
+    for (const item of items) {
+      if (item.kind !== 'widget') continue;
+      byInstance.set(item.instanceId, { ...environment, size: { w: item.w, h: item.h } });
+    }
+    return byInstance;
+  }, [environment, items]);
+
+  /**
+   * Locks or unlocks one object straight from its badge.
+   *
+   * Locking is a layout transaction like any other, so it goes through the
+   * same preview→commit path the inspector uses: a badge must not write a
+   * layout the solver never validated.
+   *
+   * Takes an instance id rather than an item so the same function can be handed
+   * to every tile, which is what lets the tiles stay memoised.
+   */
+  const toggleLock = useCallback((instanceId: string) => {
+    const item = items.find((candidate) => candidate.instanceId === instanceId);
+    if (!item) return;
+    const accepted = onPreviewLayout(columns, {
+      type: 'set-lock',
+      instanceId,
+      locked: !item.locked,
+    });
+    if (!accepted) return;
+    void onCommitLayout().catch(() => undefined);
+  }, [columns, items, onCommitLayout, onPreviewLayout]);
+
   const renderItem = (item: LayoutItem) => {
     // Widgets go through the host so error isolation and the environment
     // handoff are identical for every built-in, including the to-do widget.
     if (item.kind === 'widget') {
+      const widgetEnvironment = widgetEnvironments.get(item.instanceId);
+      if (!widgetEnvironment) return <div className="grid-error" role="alert">小组件环境缺失</div>;
       return <WidgetHost
         item={item}
         workspace={workspace}
-        environment={{ ...environment, size: { w: item.w, h: item.h } }}
+        environment={widgetEnvironment}
         storage={widgetStorage}
         widgetDataVersion={widgetDataVersion}
         onWidgetError={onWidgetError}
@@ -150,25 +196,8 @@ export function HomeGrid({ workspace, columns, editMode, environment, widgetStor
       onEdit={onEditShortcut}
       onDuplicate={onDuplicateShortcut}
       onRemove={onRemoveShortcut}
-      onToggleLock={() => toggleLock(item)}
+      onToggleLock={toggleLock}
     />;
-  };
-
-  /**
-   * Locks or unlocks one object straight from its badge.
-   *
-   * Locking is a layout transaction like any other, so it goes through the
-   * same preview→commit path the inspector uses: a badge must not write a
-   * layout the solver never validated.
-   */
-  const toggleLock = (item: LayoutItem) => {
-    const accepted = onPreviewLayout(columns, {
-      type: 'set-lock',
-      instanceId: item.instanceId,
-      locked: !item.locked,
-    });
-    if (!accepted) return;
-    void onCommitLayout().catch(() => undefined);
   };
 
   const dragging = drag.instanceId;
@@ -177,8 +206,13 @@ export function HomeGrid({ workspace, columns, editMode, environment, widgetStor
    * The texture is the drop surface, so it is shown exactly when a cell can be
    * targeted: for the whole edit session, and — in normal mode — only while a
    * drag is actually in flight (baseline 7.1: the page stays quiet otherwise).
+   *
+   * A live drag's own measurement wins: it was taken at the moment the drag
+   * started, so it cannot be stale the way a measurement from an earlier
+   * breakpoint could.
    */
-  const texture = metrics && (editMode || dragging) ? gridCellTexture(metrics) : undefined;
+  const textureMetrics = drag.metrics ?? metrics;
+  const texture = textureMetrics && (editMode || dragging) ? gridCellTexture(textureMetrics) : undefined;
 
   return (
     <div
@@ -219,7 +253,7 @@ export function HomeGrid({ workspace, columns, editMode, environment, widgetStor
             {editMode && item.kind === 'widget' && <WidgetEditBadge
               label={widgetLabel(item.instanceId)}
               locked={item.locked}
-              onToggleLock={() => toggleLock(item)}
+              onToggleLock={() => toggleLock(item.instanceId)}
               onRemove={() => onRemoveWidget(item.instanceId)}
             />}
           </div>

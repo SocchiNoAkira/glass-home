@@ -1,25 +1,33 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { Shortcut } from '@/src/domain/workspace/model';
 import { fallbackIcon } from '@/src/domain/shortcuts/shortcut';
 import { openSafeUrl } from '@/src/domain/search/search';
 import { exceedsClickDragThreshold } from '@/src/domain/interaction/pointerIntent';
-import { resolveSiteIcon } from '@/src/infrastructure/favicon/siteIcon';
+import { dismissSiteIcon, requestSiteIcon, siteIconFor, subscribeSiteIcons } from '@/src/infrastructure/favicon/siteIcon';
 import { EditBadges } from '@/src/features/grid/EditBadges';
 import { EditMenu } from '@/src/features/grid/EditMenu';
 
-export function ShortcutIcon({ shortcut, editMode, locked = false, onEdit, onDuplicate, onRemove, onToggleLock }: {
+/**
+ * One tile of the home grid.
+ *
+ * Memoised, and reading its icon from a shared store rather than local state:
+ * the grid re-renders several times while the workspace, the widget storage and
+ * the wallpaper settle, and none of those changes touches a shortcut that is
+ * already on screen.
+ */
+export const ShortcutIcon = memo(function ShortcutIcon({ shortcut, editMode, locked = false, onEdit, onDuplicate, onRemove, onToggleLock }: {
   readonly shortcut: Shortcut;
   readonly editMode: boolean;
   readonly locked?: boolean;
   readonly onEdit: (shortcut: Shortcut) => void;
   readonly onDuplicate: (shortcut: Shortcut) => void;
   readonly onRemove: (shortcut: Shortcut) => void;
-  readonly onToggleLock?: () => void;
+  /** Receives the instance id, so the grid can pass one stable function. */
+  readonly onToggleLock?: (instanceId: string) => void;
 }) {
   const pointerStart = useRef<{ id: number; x: number; y: number } | undefined>(undefined);
   const dragged = useRef(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [siteIcon, setSiteIcon] = useState<string>();
 
   /*
     Real site icon when the browser already has one, the letter otherwise.
@@ -29,13 +37,8 @@ export function ShortcutIcon({ shortcut, editMode, locked = false, onEdit, onDup
     hole, and no flash of the generic globe (that icon is filtered out before it
     ever becomes a `src`).
   */
-  useEffect(() => {
-    let active = true;
-    void resolveSiteIcon(shortcut.url).then((src) => {
-      if (active && src) setSiteIcon(src);
-    });
-    return () => { active = false; };
-  }, [shortcut.url]);
+  const siteIcon = useSyncExternalStore(subscribeSiteIcons, () => siteIconFor(shortcut.url));
+  useEffect(() => { requestSiteIcon(shortcut.url); }, [shortcut.url]);
 
   return (
     <div className={`shortcut ${editMode ? 'shortcut--editing' : ''}`} data-shortcut-id={shortcut.id}>
@@ -87,7 +90,7 @@ export function ShortcutIcon({ shortcut, editMode, locked = false, onEdit, onDup
               draggable={false}
               // A stale or blocked icon must fall back to the letter, not a
               // broken-image glyph.
-              onError={() => setSiteIcon(undefined)}
+              onError={() => dismissSiteIcon(shortcut.url)}
             />
             : <span className="shortcut__initials">{shortcut.icon || fallbackIcon(shortcut.title)}</span>}
         </span>
@@ -112,9 +115,9 @@ export function ShortcutIcon({ shortcut, editMode, locked = false, onEdit, onDup
         actions={[
           { label: '编辑', icon: 'edit', onSelect: () => onEdit(shortcut) },
           { label: '复制', icon: 'duplicate', onSelect: () => onDuplicate(shortcut) },
-          ...(onToggleLock ? [{ label: locked ? '解锁位置' : '锁定位置', icon: locked ? 'unlock' as const : 'lock' as const, onSelect: onToggleLock }] : []),
+          ...(onToggleLock ? [{ label: locked ? '解锁位置' : '锁定位置', icon: locked ? 'unlock' as const : 'lock' as const, onSelect: () => onToggleLock(shortcut.id) }] : []),
         ]}
       />}
     </div>
   );
-}
+});

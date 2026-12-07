@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import type { LayoutItem } from '@/src/domain/grid/model';
 import type { Workspace } from '@/src/domain/workspace/model';
 import type { WidgetEnvironment } from '@/src/domain/widget/environment';
@@ -15,6 +16,10 @@ import { WidgetFrame, WidgetErrorCard } from './WidgetFrame';
  * Every built-in goes through the same frame so error isolation and the
  * environment handoff apply uniformly. An unknown instance id renders an error
  * card rather than nothing, because a silent empty cell looks like a layout bug.
+ *
+ * Memoised because the grid re-renders several times during startup — workspace,
+ * widget storage and wallpaper each settle separately — and none of those
+ * changes alter a widget that has already mounted.
  */
 
 export interface WidgetHostProps {
@@ -27,7 +32,7 @@ export interface WidgetHostProps {
   readonly onWidgetError: (instanceId: string, message: string) => void;
 }
 
-export function WidgetHost({ item, workspace, environment, storage, widgetDataVersion, onWidgetError }: WidgetHostProps) {
+export const WidgetHost = memo(function WidgetHost({ item, workspace, environment, storage, widgetDataVersion, onWidgetError }: WidgetHostProps) {
   const instance = workspace.widgets.find((widget) => widget.instanceId === item.instanceId);
 
   /*
@@ -99,4 +104,4 @@ export function WidgetHost({ item, workspace, environment, storage, widgetDataVe
   return <WidgetFrame instanceId={item.instanceId} environment={environment}>
     <WidgetErrorCard instanceId={item.instanceId} message="找不到这个组件的实现。" />
   </WidgetFrame>;
-}
+});

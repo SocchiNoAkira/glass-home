@@ -265,12 +265,13 @@ function overlayColour(theme: 'light' | 'dark'): Rgb {
 }
 
 function effectiveBackdrop(
+  rect: RectLike,
   target: HTMLElement,
   sampleWallpaper: WallpaperSampler,
   theme: 'light' | 'dark',
   overlay: number,
 ): Rgb {
-  let background = sampleWallpaper(target.getBoundingClientRect());
+  let background = sampleWallpaper(rect);
   background = blend({ ...overlayColour(theme), a: clamp(overlay / 100, 0, 1) }, background);
 
   // The dialog backdrop dims the page before the strong modal surface is drawn.
@@ -289,14 +290,46 @@ function effectiveBackdrop(
   return background;
 }
 
-function applyInk(sampleWallpaper: WallpaperSampler, theme: 'light' | 'dark', overlay: number, customWallpaper: boolean): void {
-  const targets = document.querySelectorAll<HTMLElement>('[data-adaptive-ink]');
+const INK_SELECTOR = '[data-adaptive-ink]';
+
+/**
+ * Measures every marked region and records the ink it should use.
+ *
+ * All reads happen before any write. The previous version assigned
+ * `dataset.ink` inside the measuring loop, so each of the ~35 marked regions
+ * forced the browser to recompute style for the whole page before the next
+ * `getBoundingClientRect` could be answered. Separating the phases turns that
+ * into one layout pass and one style pass.
+ *
+ * Returns how many regions were measured, so the caller can notice a region
+ * that appeared or disappeared without re-measuring.
+ */
+function applyInk(sampleWallpaper: WallpaperSampler, theme: 'light' | 'dark', overlay: number, customWallpaper: boolean): number {
+  const targets = document.querySelectorAll<HTMLElement>(INK_SELECTOR);
+  const decided: { target: HTMLElement; mode: InkMode }[] = [];
   for (const target of targets) {
     const rect = target.getBoundingClientRect();
     if (rect.width < 1 || rect.height < 1) continue;
-    const mode = chooseInk(effectiveBackdrop(target, sampleWallpaper, theme, overlay), theme, customWallpaper);
+    const mode = chooseInk(effectiveBackdrop(rect, target, sampleWallpaper, theme, overlay), theme, customWallpaper);
+    decided.push({ target, mode });
+  }
+  for (const { target, mode } of decided) {
     if (target.dataset.ink !== mode) target.dataset.ink = mode;
   }
+  return targets.length;
+}
+
+/** Whether a mutation batch adds or removes a marked region. */
+function touchesMarkedRegion(mutations: readonly MutationRecord[]): boolean {
+  for (const mutation of mutations) {
+    for (const node of mutation.addedNodes) {
+      if (node instanceof Element && (node.matches(INK_SELECTOR) || node.querySelector(INK_SELECTOR))) return true;
+    }
+    for (const node of mutation.removedNodes) {
+      if (node instanceof Element && (node.matches(INK_SELECTOR) || node.querySelector(INK_SELECTOR))) return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -306,6 +339,12 @@ function applyInk(sampleWallpaper: WallpaperSampler, theme: 'light' | 'dark', ov
  * home screen is already rendered; it re-measures on layout changes, resizes
  * and custom-wallpaper loads. It never writes colours inline: CSS owns the
  * two palettes, so contrast can be adjusted in one place.
+ *
+ * Measurement is expensive — it forces a full-page layout — so this deliberately
+ * does as little of it as it can: the first pass is deferred past the first
+ * paint, and a mutation only triggers a pass when it actually adds or removes a
+ * marked region. Favicons arriving, the clock ticking and toasts appearing used
+ * to re-measure the entire page each time.
  */
 export function useAdaptiveInk({ wallpaperUrl, wallpaperGradient, theme, overlay, revision }: AdaptiveInkOptions): void {
   const [sampler, setSampler] = useState<WallpaperSampler>();
@@ -331,19 +370,31 @@ export function useAdaptiveInk({ wallpaperUrl, wallpaperGradient, theme, overlay
     if (!sampler) return;
     let disposed = false;
     let frame = 0;
+    let measured = -1;
 
     const paint = () => {
       frame = 0;
-      if (!disposed) applyInk(sampler, theme, overlay, Boolean(wallpaperUrl));
+      if (disposed) return;
+      measured = applyInk(sampler, theme, overlay, Boolean(wallpaperUrl));
     };
     const schedule = () => {
       if (disposed || frame) return;
       frame = window.requestAnimationFrame(paint);
     };
 
-    paint();
-    const observer = new MutationObserver(schedule);
+    // Deferred, not immediate: the application has already committed its first
+    // frame by now, and spending a full-page layout before presenting it would
+    // delay the very frame this module exists to colour.
+    schedule();
+    const observer = new MutationObserver((mutations) => {
+      // A query, not a measurement: this must stay free of layout work.
+      if (touchesMarkedRegion(mutations) || document.querySelectorAll(INK_SELECTOR).length !== measured) schedule();
+    });
     observer.observe(document.body, { childList: true, subtree: true });
+    // Widgets fill in after mount and move the regions around them, which no
+    // child-list mutation of a marked element necessarily reveals.
+    const sizeObserver = new ResizeObserver(schedule);
+    sizeObserver.observe(document.body);
     window.addEventListener('resize', schedule);
     document.addEventListener('scroll', schedule, true);
     const delayed = window.setTimeout(schedule, 0);
@@ -354,6 +405,7 @@ export function useAdaptiveInk({ wallpaperUrl, wallpaperGradient, theme, overlay
       if (frame) window.cancelAnimationFrame(frame);
       window.clearTimeout(delayed);
       observer.disconnect();
+      sizeObserver.disconnect();
       window.removeEventListener('resize', schedule);
       document.removeEventListener('scroll', schedule, true);
     };

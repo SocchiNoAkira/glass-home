@@ -1,9 +1,21 @@
 import { openDatabase, requestResult, transactionComplete, workspaceStore } from './database';
-import { createBlankWorkspace, createDefaultWorkspace } from '@/src/domain/workspace/defaults';
 import { hasSeededShortcuts, markShortcutsSeeded } from './seedState';
 import { DEFAULT_WORKSPACE_ID, WORKSPACE_SCHEMA_VERSION, type Workspace, type WorkspaceAsset, type WorkspaceBackupWidgetRecord } from '@/src/domain/workspace/model';
-import { normalizeBuiltinWidgets, normalizeWidgetFootprints, normalizeWorkspace } from '@/src/domain/workspace/migration';
-import { validateWorkspace } from '@/src/domain/workspace/schema';
+
+/**
+ * The validator, the migration chain and the default workspace are loaded on
+ * demand rather than imported here.
+ *
+ * Between them they are the largest part of the startup bundle — the migration
+ * chain pulls in the layout solver, and the validator walks every field of every
+ * object — yet none of it can run before the first paint: the screen renders
+ * from the localStorage snapshot first and only reconciles with IndexedDB
+ * afterwards. Importing them inside the async paths keeps that work off the
+ * critical path without changing when it happens.
+ */
+const loadSchema = () => import('@/src/domain/workspace/schema');
+const loadMigration = () => import('@/src/domain/workspace/migration');
+const loadDefaults = () => import('@/src/domain/workspace/defaults');
 
 export type LoadWorkspaceResult =
   | { status: 'ready'; workspace: Workspace; migrated?: boolean }
@@ -38,6 +50,7 @@ export class WorkspaceRepository {
        */
       const firstRun = !hasSeededShortcuts();
       markShortcutsSeeded();
+      const { createBlankWorkspace, createDefaultWorkspace } = await loadDefaults();
       const workspace = firstRun ? createDefaultWorkspace() : createBlankWorkspace();
       await this.commit(workspace);
       return { status: 'ready', workspace };
@@ -50,6 +63,10 @@ export class WorkspaceRepository {
       // widget, so the v2 validator would reject it and send an existing user
       // into the recovery screen. The migrated result is written back so the
       // upgrade only has to happen once.
+      const [{ normalizeWorkspace, normalizeWidgetFootprints, normalizeBuiltinWidgets }, { validateWorkspace }] = await Promise.all([
+        loadMigration(),
+        loadSchema(),
+      ]);
       const normalised = normalizeWorkspace(stored, WORKSPACE_SCHEMA_VERSION);
       if (!normalised.ok) return { status: 'recovery-required', message: normalised.reason };
       const validated = validateWorkspace(normalised.workspace);
@@ -77,6 +94,7 @@ export class WorkspaceRepository {
 
   async commit(workspace: Workspace): Promise<void> {
     const operation = this.writeQueue.then(async () => {
+      const { validateWorkspace } = await loadSchema();
       const validated = validateWorkspace(workspace);
       const database = await this.open();
       const { transaction, store } = workspaceStore(database, 'readwrite');
@@ -108,6 +126,10 @@ export class WorkspaceRepository {
     widgetData?: readonly WorkspaceBackupWidgetRecord[],
   ): Promise<void> {
     const operation = this.writeQueue.then(async () => {
+      const [{ validateWorkspace }, { normalizeBuiltinWidgets, normalizeWidgetFootprints }] = await Promise.all([
+        loadSchema(),
+        loadMigration(),
+      ]);
       const validated = validateWorkspace(normalizeBuiltinWidgets(normalizeWidgetFootprints(workspace).workspace).workspace);
       const database = await this.open();
       const stores = widgetData === undefined ? ['workspaces', 'assets'] as const : ALL_STORES;
@@ -165,10 +187,14 @@ export class WorkspaceRepository {
   }
 
   close(): void {
-    // A React unmount does not cancel IndexedDB requests. Let queued writes
-    // finish before releasing the connection during a reload or tab close.
+    // The connection is shared by every repository in this page, so closing it
+    // here would pull it out from under the asset and widget stores. Dropping
+    // the reference is enough: page teardown releases the connection, and a
+    // later `open()` transparently re-acquires the shared one.
+    //
+    // React unmounts do not cancel IndexedDB requests, so the reference is only
+    // dropped once queued writes have finished.
     void this.writeQueue.finally(() => {
-      this.database?.close();
       this.database = undefined;
     });
   }

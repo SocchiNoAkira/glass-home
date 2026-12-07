@@ -12,7 +12,6 @@ import {
   sortedReminders,
   type ReminderState,
 } from '@/src/domain/widget/reminder';
-import { publishReminderSchedule } from '@/src/infrastructure/reminders/scheduler';
 import type { WidgetStorage } from '@/src/infrastructure/persistence/widgetStorage';
 
 const STATE_KEY = 'state';
@@ -36,16 +35,19 @@ function dueAtFromInput(value: string): number {
   return new Date(value).getTime();
 }
 
+// Built once: every reminder row formats its due time on every render, and
+// constructing an `Intl.DateTimeFormat` is the expensive part.
+const DUE_DATE_FORMAT = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' });
+const DUE_TIME_FORMAT = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+
 function formatDueAt(dueAt: number, nowMs: number): string {
   const date = new Date(dueAt);
   const now = new Date(nowMs);
   const sameDay = date.getFullYear() === now.getFullYear()
     && date.getMonth() === now.getMonth()
     && date.getDate() === now.getDate();
-  const day = sameDay
-    ? '今天'
-    : new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' }).format(date);
-  const time = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(date);
+  const day = sameDay ? '今天' : DUE_DATE_FORMAT.format(date);
+  const time = DUE_TIME_FORMAT.format(date);
   return `${day} ${time}`;
 }
 
@@ -98,12 +100,17 @@ export function ReminderWidget({ instanceId, storage, namespace, dataVersion = 0
         setDraftTime(defaultReminderTime());
         setNotice(undefined);
         setLoaded(true);
-        void publishReminderSchedule(next).catch((error: unknown) => {
-          if (!mountedRef.current) return;
-          const message = error instanceof Error ? error.message : '提醒调度未能恢复。';
-          setNotice(message);
-          onErrorRef.current?.(message);
-        });
+        // Loaded on demand: the scheduler is the only module in this widget's
+        // tree that reaches for the extension APIs, and a new tab must not pay
+        // for it before the home screen has painted.
+        void import('@/src/infrastructure/reminders/scheduler')
+          .then(({ publishReminderSchedule }) => publishReminderSchedule(next))
+          .catch((error: unknown) => {
+            if (!mountedRef.current) return;
+            const message = error instanceof Error ? error.message : '提醒调度未能恢复。';
+            setNotice(message);
+            onErrorRef.current?.(message);
+          });
       })
       .catch(() => {
         if (cancelled || !mountedRef.current) return;
@@ -115,7 +122,10 @@ export function ReminderWidget({ instanceId, storage, namespace, dataVersion = 0
 
   const persist = useCallback((next: ReminderState) => {
     void storageRef.current.write(namespaceRef.current, STATE_KEY, next)
-      .then(() => publishReminderSchedule(next))
+      .then(async () => {
+        const { publishReminderSchedule } = await import('@/src/infrastructure/reminders/scheduler');
+        return publishReminderSchedule(next);
+      })
       .catch((error: unknown) => {
         if (!mountedRef.current) return;
         const message = error instanceof Error ? error.message : '提醒保存失败，请重试。';

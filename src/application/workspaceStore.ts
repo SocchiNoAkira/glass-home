@@ -2,13 +2,48 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { WorkspaceRepository, type LoadWorkspaceResult } from '@/src/infrastructure/persistence/workspaceRepository';
 import { AssetRepository } from '@/src/infrastructure/persistence/assetRepository';
 import { WidgetStorage } from '@/src/infrastructure/persistence/widgetStorage';
-import { clearReminderSchedule } from '@/src/infrastructure/reminders/scheduler';
 import { clearCachedWorkspace, readCachedWorkspace, writeCachedWorkspace } from '@/src/infrastructure/persistence/workspaceCache';
 import { REMINDER_WIDGET_ID, type Workspace, type WorkspaceAsset, type WorkspaceBackupWidgetRecord } from '@/src/domain/workspace/model';
 import type { GridColumns } from '@/src/domain/grid/model';
-import { DEFAULT_SOLVE_BUDGET, solveLayout, type LayoutCommand, type LayoutPreference } from '@/src/domain/grid/solver';
-import { applyLayoutTransaction, createLayoutPreview, restoreLayoutTransaction, type LayoutTransaction } from '@/src/domain/layout/transaction';
+import type { LayoutCommand, LayoutPreference } from '@/src/domain/grid/solver';
+import type { LayoutTransaction } from '@/src/domain/layout/transaction';
 import { LayoutHistory, LayoutPreviewCoordinator } from './layoutHistory';
+
+/**
+ * The layout engine, loaded right after the first paint.
+ *
+ * The solver and the transaction module are together the largest thing the new
+ * tab used to parse before drawing anything, and nothing on the home screen
+ * needs them: they only run when a layout is previewed, committed, undone or
+ * tidied.
+ *
+ * `previewLayout` cannot simply `await import()` at drag time — it answers a
+ * `pointermove` and has to return a boolean — so the modules are warmed up as
+ * soon as the screen has painted, which is still far earlier than a pointer can
+ * cross the 6px drag threshold. Until they land, a preview is declined: the
+ * dragged object follows the pointer but nothing rearranges and nothing is
+ * written. That is a recoverable no-op rather than an error, so it stays silent.
+ */
+type LayoutEngine = typeof import('@/src/domain/grid/solver') & typeof import('@/src/domain/layout/transaction');
+
+let layoutEngine: LayoutEngine | undefined;
+let layoutEnginePending: Promise<LayoutEngine> | undefined;
+
+function loadLayoutEngine(): Promise<LayoutEngine> {
+  layoutEnginePending ??= Promise.all([
+    import('@/src/domain/grid/solver'),
+    import('@/src/domain/layout/transaction'),
+  ]).then(([solver, transaction]) => {
+    const engine: LayoutEngine = { ...solver, ...transaction };
+    layoutEngine = engine;
+    return engine;
+  }).catch((error: unknown) => {
+    // Do not cache the failure: a later attempt must be able to retry.
+    layoutEnginePending = undefined;
+    throw error;
+  });
+  return layoutEnginePending;
+}
 
 export type SaveState = 'loading' | 'saved' | 'saving' | 'error';
 
@@ -118,6 +153,12 @@ export function useWorkspace() {
     const onResize = () => setColumns(getGridColumns(window.innerWidth, window.devicePixelRatio));
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  // Warm the layout engine up as soon as the screen has painted; see
+  // `loadLayoutEngine` for why this cannot wait until the first drag.
+  useEffect(() => {
+    void loadLayoutEngine().catch(() => undefined);
   }, []);
 
   useEffect(() => () => {
@@ -273,7 +314,13 @@ export function useWorkspace() {
     const storage = widgetStorageRef.current;
     if (!storage) throw new Error('组件存储尚未就绪，请稍后重试。');
     await enqueueCommitRef.current(() => storage.clearNamespace(namespace));
-    if (namespace === REMINDER_WIDGET_ID) await clearReminderSchedule();
+    if (namespace === REMINDER_WIDGET_ID) {
+      // Loaded on demand: the scheduler is the only thing in the startup bundle
+      // that reaches for the extension APIs, and clearing a to-do list must not
+      // pay for it on every new tab.
+      const { clearReminderSchedule } = await import('@/src/infrastructure/reminders/scheduler');
+      await clearReminderSchedule();
+    }
     if (mountedRef.current) setWidgetDataVersion((version) => version + 1);
   }, []);
 
@@ -289,6 +336,7 @@ export function useWorkspace() {
       await repositoryRef.current?.clear();
     });
     clearCachedWorkspace();
+    const { clearReminderSchedule } = await import('@/src/infrastructure/reminders/scheduler');
     await clearReminderSchedule();
     if (mountedRef.current) setWidgetDataVersion((version) => version + 1);
   }, []);
@@ -302,13 +350,17 @@ export function useWorkspace() {
 
   const previewLayout = useCallback((breakpoint: GridColumns, command: LayoutCommand, preference: LayoutPreference = 'auto'): boolean => {
     const current = workspaceRef.current;
-    if (!current) return false;
+    const engine = layoutEngine;
+    // The engine has not finished loading yet. Declining is the honest answer:
+    // the caller treats it as "no preview", so nothing rearranges and nothing is
+    // written. It cannot happen after the first few milliseconds of a session.
+    if (!current || !engine) return false;
     const signature = `${breakpoint}:${preference}:${JSON.stringify(command)}`;
     const token = previewCoordinatorRef.current.begin(current.revision, signature);
     try {
-      const result = solveLayout({ columns: breakpoint, items: current.layouts[breakpoint], command, preference, budget: DEFAULT_SOLVE_BUDGET, signal: token.signal });
+      const result = engine.solveLayout({ columns: breakpoint, items: current.layouts[breakpoint], command, preference, budget: engine.DEFAULT_SOLVE_BUDGET, signal: token.signal });
       if (!previewCoordinatorRef.current.isCurrent(token) || workspaceRef.current?.revision !== token.baseRevision) return false;
-      const candidate = createLayoutPreview(current, breakpoint, command, result, crypto.randomUUID());
+      const candidate = engine.createLayoutPreview(current, breakpoint, command, result, crypto.randomUUID());
       if (candidate.status === 'blocked') {
         updatePreview(undefined);
         setSaveError(candidate.reason);
@@ -337,6 +389,7 @@ export function useWorkspace() {
       const current = workspaceRef.current;
       const transaction = previewRef.current;
       if (!current || !transaction) throw new Error('没有可提交的布局预览。');
+      const { applyLayoutTransaction } = await loadLayoutEngine();
       const candidate = applyLayoutTransaction(current, transaction);
       await commitNow(candidate, '布局已保存，可撤销本次操作。');
       historyRef.current.record(transaction);
@@ -361,13 +414,15 @@ export function useWorkspace() {
       updatePreview(undefined);
       setSaveError(undefined);
       try {
-        const result = solveLayout({ columns: breakpoint, items: current.layouts[breakpoint], command: { type: 'compact' }, budget: DEFAULT_SOLVE_BUDGET });
-        const candidate = createLayoutPreview(current, breakpoint, { type: 'compact' }, result, crypto.randomUUID());
+        const engine = await loadLayoutEngine();
+        const result = engine.solveLayout({ columns: breakpoint, items: current.layouts[breakpoint], command: { type: 'compact' }, budget: engine.DEFAULT_SOLVE_BUDGET });
+        const candidate = engine.createLayoutPreview(current, breakpoint, { type: 'compact' }, result, crypto.randomUUID());
         if (candidate.status === 'blocked') {
           // "Nothing to tidy" is an answer, not an error.
           setNotice(candidate.reason.includes('没有变化') ? '已经是紧凑排列，没有可压缩的空白。' : candidate.reason);
           return;
         }
+        const { applyLayoutTransaction } = engine;
         await commitNow(applyLayoutTransaction(current, candidate.transaction), '已整理并保存，可撤销。');
         historyRef.current.record(candidate.transaction);
         setHistoryVersion((version) => version + 1);
@@ -384,6 +439,7 @@ export function useWorkspace() {
       if (!current || !transaction) return;
       previewCoordinatorRef.current.cancel();
       updatePreview(undefined);
+      const { restoreLayoutTransaction } = await loadLayoutEngine();
       const candidate = restoreLayoutTransaction(current, transaction, 'undo');
       await commitNow(candidate, '已撤销上一次布局操作。');
       historyRef.current.completeUndo();
@@ -398,6 +454,7 @@ export function useWorkspace() {
       if (!current || !transaction) return;
       previewCoordinatorRef.current.cancel();
       updatePreview(undefined);
+      const { restoreLayoutTransaction } = await loadLayoutEngine();
       const candidate = restoreLayoutTransaction(current, transaction, 'redo');
       await commitNow(candidate, '已重做布局操作。');
       historyRef.current.completeRedo();

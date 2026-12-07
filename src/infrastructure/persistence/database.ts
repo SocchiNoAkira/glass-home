@@ -19,7 +19,35 @@ export function transactionComplete(transaction: IDBTransaction): Promise<void> 
   });
 }
 
+/**
+ * One connection per page, shared by every repository.
+ *
+ * The workspace, asset and widget-data stores used to open the same database
+ * three times. That meant three connections racing on `versionchange` — an
+ * upgrade triggered by another tab closed only whichever connection happened to
+ * receive the event — and two `open()` round trips on every new tab before the
+ * first widget could read its data.
+ *
+ * A new-tab page lives exactly as long as its connection is useful, so nothing
+ * closes it explicitly any more: page teardown releases it. `onUnusable` drops
+ * the cache when the handle can no longer be used, so the next caller opens a
+ * fresh connection instead of reusing a closed one.
+ */
+let sharedConnection: Promise<IDBDatabase> | undefined;
+
 export function openDatabase(): Promise<IDBDatabase> {
+  if (sharedConnection) return sharedConnection;
+  const pending = openOnce(() => {
+    if (sharedConnection === pending) sharedConnection = undefined;
+  });
+  sharedConnection = pending;
+  void pending.catch(() => {
+    if (sharedConnection === pending) sharedConnection = undefined;
+  });
+  return pending;
+}
+
+function openOnce(onUnusable: () => void): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DATABASE_NAME, DATABASE_VERSION);
     request.addEventListener('upgradeneeded', (event) => {
@@ -36,7 +64,10 @@ export function openDatabase(): Promise<IDBDatabase> {
     });
     request.addEventListener('success', () => {
       const database = request.result;
-      database.addEventListener('versionchange', () => database.close());
+      database.addEventListener('versionchange', () => {
+        database.close();
+        onUnusable();
+      });
       resolve(database);
     });
     request.addEventListener('error', () => reject(request.error ?? new Error('无法打开本地存储')), { once: true });

@@ -37,6 +37,53 @@ const results = new Map<string, Promise<Uint8Array | undefined>>();
 let genericIcon: Promise<Uint8Array | undefined> | undefined;
 
 /**
+ * Resolved icons, keyed by page URL, plus the listeners that render them.
+ *
+ * A grid of twenty shortcuts used to give every tile its own `useState` and its
+ * own effect, so twenty independent promise chains each scheduled their own
+ * render pass when they landed. Reading from one store instead means a tile only
+ * re-renders when its own icon changes, and the notification below coalesces
+ * the batch into a single pass.
+ *
+ * `undefined` is a real stored value ("resolved to no icon"), which is what
+ * stops a shortcut whose icon does not exist from being looked up again on
+ * every render.
+ */
+const resolvedIcons = new Map<string, string | undefined>();
+const pendingIcons = new Set<string>();
+const listeners = new Set<() => void>();
+let notifyScheduled = false;
+
+function notify(): void {
+  if (notifyScheduled) return;
+  notifyScheduled = true;
+  // Twenty lookups finish within the same few milliseconds; notifying once keeps
+  // that to one render pass instead of one per tile.
+  queueMicrotask(() => {
+    notifyScheduled = false;
+    for (const listener of listeners) listener();
+  });
+}
+
+/** Subscribes a tile to icon resolutions; returns the unsubscribe function. */
+export function subscribeSiteIcons(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+/** Icon URL already resolved for a page URL, or `undefined` while pending. */
+export function siteIconFor(url: string): string | undefined {
+  return resolvedIcons.get(url);
+}
+
+/** Forgets a resolved icon, so a broken image falls back to the letter. */
+export function dismissSiteIcon(url: string): void {
+  if (resolvedIcons.has(url) && resolvedIcons.get(url) === undefined) return;
+  resolvedIcons.set(url, undefined);
+  notify();
+}
+
+/**
  * Page URLs to ask about, most specific first.
  *
  * The store is keyed by page URL, not by host: visiting `site.com/` does not
@@ -94,30 +141,45 @@ function genericIconBytes(origin: string): Promise<Uint8Array | undefined> {
 }
 
 /**
- * Resolves a displayable icon URL for one shortcut, or `undefined` when the
- * browser has no real icon for it yet (the caller keeps its letter).
+ * Starts resolving the icon for one page URL, at most once per URL.
  *
- * Results are cached per icon URL for the lifetime of the page: a grid with 20
- * shortcuts must not re-read the same bytes on every render.
+ * Fire-and-forget on purpose: tiles render their letter immediately and pick the
+ * icon up from the store when it lands. Safe to call on every mount — a URL that
+ * is already resolved or in flight is ignored.
  */
-export async function resolveSiteIcon(url: string): Promise<string | undefined> {
-  const origin = extensionOrigin();
-  if (!origin) return undefined;
-  const candidates = faviconCandidates(url);
-  if (candidates.length === 0) return undefined;
+export function requestSiteIcon(url: string): void {
+  if (resolvedIcons.has(url) || pendingIcons.has(url)) return;
 
-  const generic = await genericIconBytes(origin);
-  for (const candidate of candidates) {
-    const src = faviconUrl(origin, candidate);
-    let pending = results.get(src);
-    if (!pending) {
-      pending = bytesOf(src);
-      results.set(src, pending);
-    }
-    const bytes = await pending;
-    if (!bytes) continue;
-    if (generic && sameBytes(bytes, generic)) continue;
-    return src;
+  const origin = extensionOrigin();
+  const candidates = origin ? faviconCandidates(url) : [];
+  if (!origin || candidates.length === 0) {
+    resolvedIcons.set(url, undefined);
+    return;
   }
-  return undefined;
+
+  pendingIcons.add(url);
+  void (async () => {
+    const generic = await genericIconBytes(origin);
+    for (const candidate of candidates) {
+      const src = faviconUrl(origin, candidate);
+      let pending = results.get(src);
+      if (!pending) {
+        pending = bytesOf(src);
+        results.set(src, pending);
+      }
+      const bytes = await pending;
+      if (!bytes) continue;
+      if (generic && sameBytes(bytes, generic)) continue;
+      resolvedIcons.set(url, src);
+      notify();
+      return;
+    }
+    resolvedIcons.set(url, undefined);
+    notify();
+  })().catch(() => {
+    resolvedIcons.set(url, undefined);
+    notify();
+  }).finally(() => {
+    pendingIcons.delete(url);
+  });
 }

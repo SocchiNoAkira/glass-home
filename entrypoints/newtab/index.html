@@ -5,8 +5,77 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark light" />
     <title>Glass Home</title>
+    <!--
+      First-paint backdrop.
+
+      The application is a client-rendered bundle, so before this change the
+      screen stayed blank until ~150KB of script had been fetched, parsed and
+      executed. The markup below paints the real wallpaper immediately, using
+      the same gradients, orbs and overlay as `src/styles/global.css`, and the
+      application replaces it once it has rendered its own copy.
+
+      Kept deliberately small and free of `backdrop-filter`: it exists to make
+      the first frame cheap, so it must not add compositing work of its own.
+    -->
+    <style>
+      html, body { margin: 0; }
+      html {
+        background: #4a435c;
+        font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'PingFang SC', 'Segoe UI', sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      html[data-boot-theme='light'] { background: #e1d6d8; }
+
+      #glass-home-boot { position: fixed; inset: 0; pointer-events: none; }
+      .boot { position: absolute; inset: 0; overflow: hidden; background: linear-gradient(120deg, #6c637e, #a28a96 45%, #53516c); }
+      .boot::before {
+        content: ''; position: absolute; inset: 0;
+        background: linear-gradient(180deg, #211e3a40 0%, transparent 25%, #54425511 65%, #2e273e70 100%);
+      }
+      .boot::after {
+        content: ''; position: absolute; inset: 0;
+        background: radial-gradient(ellipse at 50% 10%, transparent 20%, #221d351f 100%);
+      }
+      .boot__orb { position: absolute; border-radius: 50%; filter: blur(80px); }
+      .boot__orb--peach { width: 67vw; height: 59vw; right: -14vw; top: -32vw; background: #ffbd96; opacity: .86; }
+      .boot__orb--blue { width: 52vw; height: 55vw; left: -20vw; bottom: -20vw; background: #56678f; opacity: .7; }
+      .boot__orb--lilac { width: 53vw; height: 49vw; left: 24vw; top: 20vh; background: #a18bb2; opacity: .55; filter: blur(110px); }
+      .boot__horizon {
+        position: absolute; height: 55vh; width: 150vw; left: -30vw; top: 49%;
+        border-radius: 50% 50% 0 0; transform: rotate(-14deg);
+        background: linear-gradient(175deg, #e3b1aa33, #85739680 32%, #45456560 65%);
+        box-shadow: 0 -40px 90px #f8c6ae1a;
+      }
+      .boot__overlay { position: absolute; inset: 0; background: #211c33; opacity: var(--boot-overlay, 0); }
+
+      html[data-boot-gradient='dusk'] .boot__orb--peach { background: #e3a3b3; opacity: .7; }
+      html[data-boot-gradient='sage'] .boot__orb--peach { background: #e2dbb5; }
+      html[data-boot-gradient='sage'] .boot__orb--blue { background: #375f65; }
+
+      html[data-boot-theme='light'] .boot { filter: brightness(1.15) saturate(.88); }
+      html[data-boot-theme='light'] .boot__horizon { opacity: .3; }
+      html[data-boot-theme='light'] .boot__overlay { background: #fff6ee; }
+
+      /* A user photo hides every generated decoration; the picture itself only
+         arrives from IndexedDB, so the plain gradient is what shows until then. */
+      html[data-boot-custom] .boot { filter: none; }
+      html[data-boot-custom] .boot::before,
+      html[data-boot-custom] .boot::after,
+      html[data-boot-custom] .boot__orb,
+      html[data-boot-custom] .boot__horizon { display: none; }
+    </style>
+    <script src="/glass-home-bootstrap.js"></script>
   </head>
   <body>
+    <div id="glass-home-boot" aria-hidden="true">
+      <div class="boot">
+        <div class="boot__orb boot__orb--peach"></div>
+        <div class="boot__orb boot__orb--blue"></div>
+        <div class="boot__orb boot__orb--lilac"></div>
+        <div class="boot__horizon"></div>
+      </div>
+      <div class="boot__overlay"></div>
+    </div>
     <div id="root"></div>
     <script type="module" src="./main.tsx"></script>
   </body>

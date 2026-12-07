@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import type { WorkspaceSettings } from '@/src/domain/workspace/model';
 import { getCalendarCells, moveMonth, zonedDateParts } from './calendar';
@@ -35,7 +35,7 @@ export function CalendarWidget({ settings }: { readonly settings: WorkspaceSetti
     };
   }, []);
 
-  const today = zonedDateParts(now, settings.timeZone);
+  const today = useMemo(() => zonedDateParts(now, settings.timeZone), [now, settings.timeZone]);
 
   /**
    * Which month is on screen.
@@ -50,9 +50,18 @@ export function CalendarWidget({ settings }: { readonly settings: WorkspaceSetti
     setView((current) => (current.followed ? { year: today.year, month: today.month, followed: true } : current));
   }, [today.year, today.month]);
 
-  const cells = getCalendarCells(view.year, view.month, settings.weekStartsOn, today);
-  const monthLabel = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long', timeZone: 'UTC' })
-    .format(new Date(Date.UTC(view.year, view.month - 1, 1)));
+  /*
+   * Forty-two `Date` objects and a formatter per render is real work for a grid
+   * that re-renders several times while the workspace and storage settle. Both
+   * depend only on the month on screen, the week start and the current day, so
+   * they are derived once per change rather than once per pass.
+   */
+  const cells = useMemo(
+    () => getCalendarCells(view.year, view.month, settings.weekStartsOn, today),
+    [view.year, view.month, settings.weekStartsOn, today.year, today.month, today.day],
+  );
+  const monthLabel = useMemo(() => new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long', timeZone: 'UTC' })
+    .format(new Date(Date.UTC(view.year, view.month - 1, 1))), [view.year, view.month]);
 
   const browse = (delta: number) => setView({ ...moveMonth(view.year, view.month, delta), followed: false });
 

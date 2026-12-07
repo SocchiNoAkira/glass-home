@@ -86,7 +86,7 @@ export class WidgetStorage {
   }
 
   close(): void {
-    this.database?.close();
+    // Shared connection: only the local reference is dropped (see `database.ts`).
     this.database = undefined;
   }
 

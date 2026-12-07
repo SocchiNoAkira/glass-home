@@ -1,24 +1,30 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { Check, LayoutGrid, Plus, Redo2, Settings2, Sparkles, Undo2, Wand2 } from 'lucide-react';
 import { useWorkspace } from '@/src/application/workspaceStore';
 import { useAdaptiveInk } from '@/src/features/theme/adaptiveInk';
 import { HomeGrid } from '@/src/features/grid/HomeGrid';
-import { ShortcutEditor, type ShortcutDraft } from '@/src/features/shortcuts/ShortcutEditor';
+import type { ShortcutDraft } from '@/src/features/shortcuts/ShortcutEditor';
 import type { SettingsTab } from '@/src/features/settings/SettingsPanel';
-import { ConfirmDialog } from '@/src/components/ConfirmDialog';
-import { RecoveryActions } from '@/src/features/settings/RecoveryActions';
-import { addShortcut, addWidget, removeShortcut, removeWidget, updateSettings, updateShortcut } from '@/src/domain/workspace/commands';
-import { createDefaultWorkspace } from '@/src/domain/workspace/defaults';
-import { decodeBackupAssets, backupWidgetRecords, downloadBackup, exportBackup, readBackupFile } from '@/src/infrastructure/persistence/backup';
-import { validateWorkspace } from '@/src/domain/workspace/schema';
 import type { Shortcut, WidgetInstance, Workspace, WorkspaceAsset, WorkspaceSettings } from '@/src/domain/workspace/model';
 import { widgetCatalogEntry, type BuiltinWidgetId } from '@/src/domain/widget/catalog';
-import { WidgetGallery } from '@/src/features/widget/WidgetGallery';
 
-// Settings is only needed after the user opens the gear. Keeping it out of the
-// new-tab entry chunk removes the settings form, diagnostics and sandbox demo
-// from the startup parse work.
+/*
+ * Everything below is reached by an explicit user action, never by opening a
+ * new tab. The entry chunk used to carry the settings form, the shortcut
+ * editor, the widget gallery, every confirmation dialog, the recovery screen,
+ * the backup codec, the layout commands and the default workspace — none of
+ * which can be on screen before the first paint, and all of which the browser
+ * had to fetch and parse to get there.
+ *
+ * Each one gets its own `Suspense` boundary rather than a single one around the
+ * app: a shared boundary would blank the whole home screen while a dialog
+ * loads.
+ */
 const SettingsPanel = lazy(() => import('@/src/features/settings/SettingsPanel').then((module) => ({ default: module.SettingsPanel })));
+const ShortcutEditor = lazy(() => import('@/src/features/shortcuts/ShortcutEditor').then((module) => ({ default: module.ShortcutEditor })));
+const WidgetGallery = lazy(() => import('@/src/features/widget/WidgetGallery').then((module) => ({ default: module.WidgetGallery })));
+const ConfirmDialog = lazy(() => import('@/src/components/ConfirmDialog').then((module) => ({ default: module.ConfirmDialog })));
+const RecoveryActions = lazy(() => import('@/src/features/settings/RecoveryActions').then((module) => ({ default: module.RecoveryActions })));
 
 export function App() {
   const store = useWorkspace();
@@ -73,6 +79,10 @@ export function App() {
   const importWorkspace = async (file: File) => {
     setBusy(true);
     try {
+      const [{ readBackupFile, decodeBackupAssets, backupWidgetRecords }, { validateWorkspace }] = await Promise.all([
+        import('@/src/infrastructure/persistence/backup'),
+        import('@/src/domain/workspace/schema'),
+      ]);
       const backup = await readBackupFile(file);
       const candidate = { ...backup.workspace, revision: (workspace?.revision ?? 0) + 1, updatedAt: new Date().toISOString() };
       validateWorkspace(candidate);
@@ -151,19 +161,53 @@ export function App() {
     revision: workspace?.revision ?? 0,
   });
 
+  /*
+   * Stable values for the memoised grid and its tiles.
+   *
+   * The grid re-renders whenever the workspace, the widget storage or the
+   * wallpaper settles, and an object literal or an inline arrow in its props
+   * would defeat the memoisation on every one of those passes. The fallbacks
+   * below are never rendered — a missing workspace returns the loading screen
+   * before any of this is read.
+   */
+  const widgetEnvironment = useMemo(() => ({
+    theme: (themeDark ? 'dark' : 'light') as 'dark' | 'light',
+    language: document.documentElement.lang || 'zh-CN',
+    reducedMotion: workspace?.settings.reducedMotion ?? false,
+    materialQuality: workspace?.settings.materialQuality ?? 'high',
+  }), [themeDark, workspace?.settings.reducedMotion, workspace?.settings.materialQuality]);
+
+  const reportWidgetError = useCallback(
+    (_instanceId: string, message: string) => store.reportError(message),
+    [store.reportError],
+  );
+
+  const requestWidgetRemoval = useCallback((instanceId: string) => {
+    setRemovingWidget(workspace?.widgets.find((widget) => widget.instanceId === instanceId));
+  }, [workspace]);
+
+  const widgetData = useMemo(() => (workspace?.widgets ?? []).map((widget) => ({
+    instanceId: widget.instanceId,
+    namespace: widget.storageNamespace,
+    bytes: widgetSizes[widget.storageNamespace] ?? 0,
+  })), [workspace?.widgets, widgetSizes]);
+
   if (!workspace) {
     return <div className="app app--loading theme-dark">
       <div className="wallpaper wallpaper--dawn" aria-hidden="true" />
       <main className="loading-screen" data-adaptive-ink="">
         {store.loadError ? <div className="recovery-card glass-panel" role="alert" data-adaptive-ink="">
           <h1>主屏幕需要恢复</h1><p>{store.loadError}</p>
-          <RecoveryActions onExport={exportRawWorkspace} onImport={importWorkspace} onReset={() => setResetConfirm(true)} />
+          <Suspense fallback={null}><RecoveryActions onExport={exportRawWorkspace} onImport={importWorkspace} onReset={() => setResetConfirm(true)} /></Suspense>
         </div> : <p role="status">正在打开你的空间…</p>}
       </main>
-      {resetConfirm && <ConfirmDialog title="重建默认主屏幕" description="这将清除 Glass Home 的本地工作区。若需要保留现有数据，请先不要继续。" confirmLabel="清除并重建" dangerous onClose={() => setResetConfirm(false)} onConfirm={() => {
+      {resetConfirm && <Suspense fallback={null}><ConfirmDialog title="重建默认主屏幕" description="这将清除 Glass Home 的本地工作区。若需要保留现有数据，请先不要继续。" confirmLabel="清除并重建" dangerous onClose={() => setResetConfirm(false)} onConfirm={() => {
         setResetConfirm(false);
-        void store.reset(createDefaultWorkspace()).then(() => window.location.reload()).catch((error: unknown) => store.reportError(error instanceof Error ? `恢复失败：${error.message}` : '恢复失败，请重试。'));
-      }} />}
+        void import('@/src/domain/workspace/defaults')
+          .then(({ createDefaultWorkspace }) => store.reset(createDefaultWorkspace()))
+          .then(() => window.location.reload())
+          .catch((error: unknown) => store.reportError(error instanceof Error ? `恢复失败：${error.message}` : '恢复失败，请重试。'));
+      }} /></Suspense>}
     </div>;
   }
 
@@ -190,40 +234,49 @@ export function App() {
    *
    * Wrapping the *call* (not just the promise) is what makes the failure
    * visible: the user gets the command's own reason instead of silence.
+   *
+   * The command module itself is loaded on demand. It pulls in the layout
+   * solver and the workspace validator, which no new tab needs before its first
+   * paint; `build` receives the module so the call site keeps its synchronous
+   * shape and the `try` still covers the throw.
    */
-  const runCommand = (build: () => Workspace, successMessage: string) => {
+  const runCommand = useCallback(async (
+    build: (commands: typeof import('@/src/domain/workspace/commands')) => Workspace,
+    successMessage: string,
+  ) => {
     let next: Workspace;
     try {
-      next = build();
+      next = build(await import('@/src/domain/workspace/commands'));
     } catch (error) {
       store.reportError(error instanceof Error ? error.message : '操作未完成，请重试。');
       return;
     }
     void store.commit(next, successMessage).catch(() => undefined);
-  };
+  }, [store.commit, store.reportError]);
 
   const saveShortcut = (draft: ShortcutDraft, shortcut?: Shortcut) => {
     const now = new Date().toISOString();
     if (shortcut) {
-      runCommand(() => updateShortcut(workspace, { ...shortcut, ...draft, updatedAt: now }), '快捷方式已更新。');
+      void runCommand((commands) => commands.updateShortcut(workspace, { ...shortcut, ...draft, updatedAt: now }), '快捷方式已更新。');
       setEditingShortcut(undefined);
       return;
     }
     const id = crypto.randomUUID();
-    runCommand(() => addShortcut(workspace, { ...draft, id, createdAt: now, updatedAt: now }), '已添加到所有断点的空位。');
+    void runCommand((commands) => commands.addShortcut(workspace, { ...draft, id, createdAt: now, updatedAt: now }), '已添加到所有断点的空位。');
     setEditingShortcut(undefined);
   };
 
-  const duplicateShortcut = (shortcut: Shortcut) => {
+  // Stable so a memoised shortcut tile is not invalidated by a new closure.
+  const duplicateShortcut = useCallback((shortcut: Shortcut) => {
     const now = new Date().toISOString();
-    runCommand(
-      () => addShortcut(workspace, { ...shortcut, id: crypto.randomUUID(), title: `${shortcut.title} 副本`.slice(0, 40), createdAt: now, updatedAt: now }),
+    void runCommand(
+      (commands) => commands.addShortcut(workspace, { ...shortcut, id: crypto.randomUUID(), title: `${shortcut.title} 副本`.slice(0, 40), createdAt: now, updatedAt: now }),
       '已复制快捷方式。',
     );
-  };
+  }, [runCommand, workspace]);
 
   const addWidgetToScreen = (widgetId: BuiltinWidgetId) => {
-    runCommand(() => addWidget(workspace, widgetId), `已添加${widgetCatalogEntry(widgetId)?.label ?? '小组件'}。`);
+    void runCommand((commands) => commands.addWidget(workspace, widgetId), `已添加${widgetCatalogEntry(widgetId)?.label ?? '小组件'}。`);
     setWidgetGallery(false);
   };
 
@@ -240,6 +293,7 @@ export function App() {
     setRemovingWidget(undefined);
     let next: Workspace;
     try {
+      const { removeWidget } = await import('@/src/domain/workspace/commands');
       next = removeWidget(workspace, widget.instanceId);
     } catch (error) {
       store.reportError(error instanceof Error ? error.message : '移除小组件失败，请重试。');
@@ -261,6 +315,7 @@ export function App() {
     setBusy(true);
     try {
       if (asset) await store.assets.put(asset);
+      const { updateSettings } = await import('@/src/domain/workspace/commands');
       const next = updateSettings(workspace, settings);
       if (settings.theme === 'system') setSystemDark(window.matchMedia('(prefers-color-scheme: dark)').matches);
       await store.commit(next, '设置已保存。');
@@ -318,12 +373,7 @@ export function App() {
         {store.preview && <div className="layout-preview-banner" role="status">正在预览未保存的布局；按 Esc 取消。</div>}
         <div className="home-content">
           <HomeGrid workspace={store.displayWorkspace ?? workspace} columns={store.columns} editMode={editMode}
-            environment={{
-              theme: themeDark ? 'dark' : 'light',
-              language: document.documentElement.lang || 'zh-CN',
-              reducedMotion: workspace.settings.reducedMotion,
-              materialQuality: workspace.settings.materialQuality,
-            }}
+            environment={widgetEnvironment}
             widgetStorage={store.widgetStorage}
             widgetDataVersion={store.widgetDataVersion}
             onEditShortcut={setEditingShortcut}
@@ -332,8 +382,8 @@ export function App() {
             onPreviewLayout={store.previewLayout}
             onCommitLayout={store.commitLayoutPreview}
             onCancelLayout={store.cancelLayoutPreview}
-            onWidgetError={(_instanceId, message) => store.reportError(message)}
-            onRemoveWidget={(instanceId) => setRemovingWidget(workspace.widgets.find((widget) => widget.instanceId === instanceId))}
+            onWidgetError={reportWidgetError}
+            onRemoveWidget={requestWidgetRemoval}
           />
           {workspace.shortcuts.length === 0 && <div className="empty-state glass-surface" data-adaptive-ink=""><h2>从这里，开始你的空间</h2><p>还没有快捷方式。添加常用网站，让主屏幕更像你。</p><button className="button button--primary" onClick={() => setEditingShortcut(null)}><Plus size={16} />添加快捷方式</button></div>}
         </div>
@@ -357,36 +407,42 @@ export function App() {
     </div>
     {editMode && <div className="sr-only" role="status">已进入编辑模式。可以编辑快捷方式，或在布局内核验收面板选择目标格、预览并保存布局。</div>}
     {(store.saveError || store.notice) && <div className={`toast ${store.saveError ? 'toast--error' : ''}`} role={store.saveError ? 'alert' : 'status'}><span>{store.saveError ?? store.notice}</span>{store.saveError && <button onClick={store.clearError} aria-label="关闭错误提示">×</button>}</div>}
-    {editingShortcut !== undefined && <ShortcutEditor shortcut={editingShortcut ?? undefined} defaultTarget={workspace.settings.openTarget} onSave={saveShortcut} onClose={() => setEditingShortcut(undefined)} />}
+    {editingShortcut !== undefined && <Suspense fallback={null}><ShortcutEditor shortcut={editingShortcut ?? undefined} defaultTarget={workspace.settings.openTarget} onSave={saveShortcut} onClose={() => setEditingShortcut(undefined)} /></Suspense>}
     {settingsTab && <Suspense fallback={null}>
       <SettingsPanel settings={workspace.settings} initialTab={settingsTab} wallpaperUrl={store.wallpaperUrl} busy={busy}
-        widgetData={workspace.widgets.map((widget) => ({ instanceId: widget.instanceId, namespace: widget.storageNamespace, bytes: widgetSizes[widget.storageNamespace] ?? 0 }))}
+        widgetData={widgetData}
         onSave={saveSettings} onClose={() => setSettingsTab(undefined)}
         onExport={async () => {
           // Widget storage must be open, otherwise the backup would silently
           // claim "no widget data" and lose the user's list on restore.
           if (!store.widgetStorage) throw new Error('组件存储尚未就绪，请稍后重试导出。');
+          const { downloadBackup, exportBackup } = await import('@/src/infrastructure/persistence/backup');
           downloadBackup(await exportBackup(workspace, store.assets, store.widgetStorage));
         }}
         onImport={importWorkspace} onReset={() => setResetConfirm(true)}
         onRequestWidgetData={() => void refreshWidgetSizes()}
         onClearWidgetData={clearWidgetData} onClearAllData={clearAllData} />
     </Suspense>}
-    {removingShortcut && <ConfirmDialog title={`删除「${removingShortcut.title}」？`} description="将从所有断点移除此快捷方式。不会删除任何浏览记录或网站数据。" confirmLabel="删除快捷方式" dangerous onClose={() => setRemovingShortcut(undefined)} onConfirm={() => { runCommand(() => removeShortcut(workspace, removingShortcut.id), '快捷方式已删除。'); setRemovingShortcut(undefined); }} />}
-    {widgetGallery && <WidgetGallery
+    {removingShortcut && <Suspense fallback={null}><ConfirmDialog title={`删除「${removingShortcut.title}」？`} description="将从所有断点移除此快捷方式。不会删除任何浏览记录或网站数据。" confirmLabel="删除快捷方式" dangerous onClose={() => setRemovingShortcut(undefined)} onConfirm={() => { void runCommand((commands) => commands.removeShortcut(workspace, removingShortcut.id), '快捷方式已删除。'); setRemovingShortcut(undefined); }} /></Suspense>}
+    {widgetGallery && <Suspense fallback={null}><WidgetGallery
       present={workspace.widgets.map((widget) => widget.widgetId)}
       busy={busy}
       onAdd={addWidgetToScreen}
       onClose={() => setWidgetGallery(false)}
-    />}
-    {removingWidget && <ConfirmDialog
+    /></Suspense>}
+    {removingWidget && <Suspense fallback={null}><ConfirmDialog
       title={`移除「${widgetCatalogEntry(removingWidget.widgetId)?.label ?? '小组件'}」？`}
       description="会从所有断点移除这个小组件，并清除它保存的数据（例如待办内容）。之后可以从「小组件」里重新添加。"
       confirmLabel="移除小组件"
       dangerous
       onClose={() => setRemovingWidget(undefined)}
       onConfirm={() => void removeWidgetFromScreen(removingWidget)}
-    />}
-    {resetConfirm && <ConfirmDialog title="恢复默认主屏幕？" description="此操作会替换你的设置、布局、快捷方式和本地壁纸。建议先导出备份。" confirmLabel="恢复默认" dangerous onClose={() => setResetConfirm(false)} onConfirm={() => { setResetConfirm(false); void store.reset(createDefaultWorkspace()).catch((error: unknown) => store.reportError(error instanceof Error ? `恢复失败：${error.message}` : '恢复失败，请重试。')); }} />}
+    /></Suspense>}
+    {resetConfirm && <Suspense fallback={null}><ConfirmDialog title="恢复默认主屏幕？" description="此操作会替换你的设置、布局、快捷方式和本地壁纸。建议先导出备份。" confirmLabel="恢复默认" dangerous onClose={() => setResetConfirm(false)} onConfirm={() => {
+      setResetConfirm(false);
+      void import('@/src/domain/workspace/defaults')
+        .then(({ createDefaultWorkspace }) => store.reset(createDefaultWorkspace()))
+        .catch((error: unknown) => store.reportError(error instanceof Error ? `恢复失败：${error.message}` : '恢复失败，请重试。'));
+    }} /></Suspense>}
   </div>;
 }

@@ -1,9 +1,12 @@
 import { openDatabase, requestResult, transactionComplete, assetStore } from './database';
-import { MAX_ASSET_BYTES, validateAssetImage } from '@/src/domain/workspace/schema';
 import type { WorkspaceAsset } from '@/src/domain/workspace/model';
 
 export async function validateImageFile(file: File): Promise<WorkspaceAsset> {
   if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) throw new Error('仅支持 PNG、JPEG 或 WebP 图片。');
+  // Loaded on demand: the image validator lives in the workspace schema, which
+  // is the largest single module in the startup bundle and has no business
+  // being parsed before the home screen has painted.
+  const { MAX_ASSET_BYTES, validateAssetImage } = await import('@/src/domain/workspace/schema');
   if (file.size === 0 || file.size > MAX_ASSET_BYTES) throw new Error('图片需小于 4MB。');
   const blob = await validateAssetImage({ id: 'upload', mimeType: file.type as WorkspaceAsset['mimeType'], dataUrl: await blobToDataUrl(file) });
   return { id: crypto.randomUUID(), blob, mimeType: file.type as WorkspaceAsset['mimeType'], size: file.size, updatedAt: new Date().toISOString() };
@@ -64,5 +67,8 @@ export class AssetRepository {
     await transactionComplete(transaction);
   }
 
-  close(): void { this.database?.close(); this.database = undefined; }
+  close(): void {
+    // Shared connection: only the local reference is dropped (see `database.ts`).
+    this.database = undefined;
+  }
 }

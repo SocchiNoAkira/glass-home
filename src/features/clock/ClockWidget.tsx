@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { WorkspaceSettings } from '@/src/domain/workspace/model';
 
 function getTimeZone(settings: WorkspaceSettings): string | undefined {
@@ -49,18 +49,29 @@ export function ClockWidget({ settings }: { readonly settings: WorkspaceSettings
     };
   }, [settings.showSeconds]);
 
-  const time = new Intl.DateTimeFormat('zh-CN', {
+  /*
+    The two formatters are built once per configuration instead of once per
+    render. Constructing an `Intl.DateTimeFormat` is the expensive part — the
+    clock ticks every minute (or every second with seconds shown) and the grid
+    re-renders several times during startup, so this used to rebuild both on
+    every one of those passes.
+  */
+  const timeFormat = useMemo(() => new Intl.DateTimeFormat('zh-CN', {
     hour: '2-digit', minute: '2-digit', ...(settings.showSeconds ? { second: '2-digit' } : {}),
     hourCycle: settings.timeFormat === 'system' ? undefined : settings.timeFormat === '12h' ? 'h12' : 'h23',
     timeZone: getTimeZone(settings),
-  }).formatToParts(now);
+  }), [settings.showSeconds, settings.timeFormat, settings.timeZone]);
+
+  const dateFormat = useMemo(() => new Intl.DateTimeFormat('zh-CN', {
+    month: 'long', day: 'numeric', ...(settings.showWeekday ? { weekday: 'long' } : {}), timeZone: getTimeZone(settings),
+  }), [settings.showWeekday, settings.timeZone]);
+
+  const time = timeFormat.formatToParts(now);
   const hour = time.find((part) => part.type === 'hour')?.value ?? '00';
   const minute = time.find((part) => part.type === 'minute')?.value ?? '00';
   const second = time.find((part) => part.type === 'second')?.value ?? '';
   const dayPeriod = time.find((part) => part.type === 'dayPeriod')?.value;
-  const date = new Intl.DateTimeFormat('zh-CN', {
-    month: 'long', day: 'numeric', ...(settings.showWeekday ? { weekday: 'long' } : {}), timeZone: getTimeZone(settings),
-  }).format(now);
+  const date = dateFormat.format(now);
 
   return (
     <section className="grid-widget clock-widget" aria-label="时钟组件">
