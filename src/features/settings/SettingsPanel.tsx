@@ -3,6 +3,7 @@ import { Download, Eraser, ImagePlus, RotateCcw, ShieldAlert, Trash2, Upload } f
 import { Modal } from '@/src/components/Modal';
 import { ConfirmDialog } from '@/src/components/ConfirmDialog';
 import type { WorkspaceAsset, WorkspaceSettings } from '@/src/domain/workspace/model';
+import { widgetCatalogEntry } from '@/src/domain/widget/catalog';
 import { validateSearchTemplate } from '@/src/domain/search/search';
 import { validateImageFile } from '@/src/infrastructure/persistence/assetRepository';
 import { Diagnostics } from './Diagnostics';
@@ -10,13 +11,17 @@ import { SandboxDemo } from './SandboxDemo';
 
 export type SettingsTab = 'appearance' | 'search' | 'time' | 'data';
 
-/** Display names for the built-in widgets; an unknown id falls back to itself. */
-const WIDGET_LABELS: Readonly<Record<string, string>> = {
-  'builtin.clock': '时钟',
-  'builtin.search': '搜索',
-  'builtin.calendar': '日历',
-  'builtin.todo': '待办',
-};
+/**
+ * Display name for a widget, read from the shared catalog.
+ *
+ * This used to be a second hand-maintained map, which is exactly why the data
+ * panel showed a raw `builtin.reminder` — the reminder widget was added to the
+ * catalog and to the screen, but not to the copy. Reading the catalog makes
+ * that class of drift impossible; an unknown id still falls back to itself.
+ */
+function widgetLabel(instanceId: string): string {
+  return widgetCatalogEntry(instanceId)?.label ?? instanceId;
+}
 
 export interface WidgetDataEntry {
   readonly instanceId: string;
@@ -128,7 +133,7 @@ export function SettingsPanel({ settings, initialTab = 'appearance', wallpaperUr
       else await onClearWidgetData(target.namespace);
       setNotice(target === 'all'
         ? '已清除全部本地数据，正在重新加载。'
-        : `已清除「${WIDGET_LABELS[target.instanceId] ?? target.instanceId}」的组件数据。`);
+        : `已清除「${widgetLabel(target.instanceId)}」的组件数据。`);
       setPendingClear(undefined);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '清除失败，请重试。');
@@ -184,7 +189,7 @@ export function SettingsPanel({ settings, initialTab = 'appearance', wallpaperUr
           <p>每个组件的本地数据单独保存。清除不会移除该组件本身，只清空它的内容，例如待办清单。</p>
           <ul className="widget-data-list" data-testid="widget-data-list">
             {widgetData.map((entry) => <li key={entry.instanceId} className="widget-data-list__row" data-widget-namespace={entry.namespace}>
-              <span className="widget-data-list__name">{WIDGET_LABELS[entry.instanceId] ?? entry.instanceId}</span>
+              <span className="widget-data-list__name">{widgetLabel(entry.instanceId)}</span>
               <span className="widget-data-list__size" data-widget-bytes={entry.bytes}>{formatBytes(entry.bytes)}</span>
               <button type="button" className="button button--secondary button--small" disabled={busy || clearing || entry.bytes === 0} onClick={() => { setError(undefined); setNotice(undefined); setPendingClear(entry); }}><Eraser size={14} />清除</button>
             </li>)}
@@ -239,7 +244,7 @@ export function SettingsPanel({ settings, initialTab = 'appearance', wallpaperUr
       onConfirm={() => void confirmClear()}
     />}
     {pendingClear !== undefined && pendingClear !== 'all' && <ConfirmDialog
-      title={`清除「${WIDGET_LABELS[pendingClear.instanceId] ?? pendingClear.instanceId}」的组件数据？`}
+      title={`清除「${widgetLabel(pendingClear.instanceId)}」的组件数据？`}
       description="将删除该组件在本机保存的全部数据。组件本身与布局位置保持不变，此操作不可撤销。"
       confirmLabel="清除组件数据"
       dangerous
